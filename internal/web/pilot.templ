@@ -101,6 +101,23 @@ func eveBlueprintIconURL(typeID int32, isCopy bool) string {
 	return fmt.Sprintf("https://images.evetech.net/types/%d/bp?size=64", typeID)
 }
 
+func eveDefaultItemIconDataURI() string {
+	return "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect width='64' height='64' rx='10' fill='%230f172a'/%3E%3Cpath d='M32 14L48 23V41L32 50L16 41V23L32 14Z' stroke='%23818cf8' stroke-width='2.5' fill='%231e1b4b' fill-opacity='0.65'/%3E%3Cpath d='M16 23L32 32L48 23M32 32V50' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
+}
+
+func eveAssetIconURL(item service.PilotHangarItem) string {
+	if item.TypeID <= 0 {
+		return eveDefaultItemIconDataURI()
+	}
+	if item.IsBPC {
+		return fmt.Sprintf("https://images.evetech.net/types/%d/bpc?size=64", item.TypeID)
+	}
+	if item.IsBlueprint {
+		return fmt.Sprintf("https://images.evetech.net/types/%d/bp?size=64", item.TypeID)
+	}
+	return EVEItemIconURL(item.TypeID, 64)
+}
+
 func formatUnitsLabel(qty int64) string {
 	s := fmt.Sprintf("%d", qty)
 	n := len(s)
@@ -312,9 +329,9 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 				<div class="flex flex-wrap items-center gap-2 border-b border-violet-400/20 pb-3">
 					@pilotHubTabLink(view.ActiveTab, "jobs", "Active Industry Jobs", view.TotalJobs, "text-amber-300")
 					@pilotHubTabLink(view.ActiveTab, "orders", "Open Market Orders", view.TotalOrders, "text-sky-300")
+					@pilotHubTabLink(view.ActiveTab, "assets", "Inventory / Hangar", view.TotalHangarItems, "text-emerald-300")
 					@pilotHubTabLink(view.ActiveTab, "blueprints", "My Blueprints (BPO/BPC)", view.TotalBlueprints, "text-violet-300")
 					@pilotHubTabLink(view.ActiveTab, "corp_blueprints", "Corp Blueprints (BPO/BPC)", view.TotalCorpBlueprints, "text-cyan-300")
-					@pilotHubTabLink(view.ActiveTab, "assets", "Hangar Stock", view.TotalHangarItems, "text-emerald-300")
 				</div>
 
 				<!-- Search & Type Filter Bar -->
@@ -360,6 +377,16 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 								<option value="" selected?={ view.TypeFilter == "" }>All Blueprints (BPO &amp; BPC)</option>
 								<option value="BPO" selected?={ view.TypeFilter == "BPO" }>Originals (BPO) Only</option>
 								<option value="BPC" selected?={ view.TypeFilter == "BPC" }>Copies (BPC) Only</option>
+							</select>
+						} else if view.ActiveTab == "assets" {
+							<select name="filter" class="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200">
+								<option value="" selected?={ view.TypeFilter == "" }>All Categories</option>
+								<option value="SHIP" selected?={ view.TypeFilter == "SHIP" }>Ships</option>
+								<option value="MODULE" selected?={ view.TypeFilter == "MODULE" }>Modules &amp; Rigs</option>
+								<option value="MATERIAL" selected?={ view.TypeFilter == "MATERIAL" }>Minerals &amp; Materials</option>
+								<option value="BLUEPRINT" selected?={ view.TypeFilter == "BLUEPRINT" }>Blueprints</option>
+								<option value="CHARGE" selected?={ view.TypeFilter == "CHARGE" }>Ammo, Charges &amp; Drones</option>
+								<option value="OTHER" selected?={ view.TypeFilter == "OTHER" }>Other Items</option>
 							</select>
 						}
 						<button type="submit" class="rounded-lg border border-violet-400/45 bg-violet-500/20 px-3 py-1.5 text-xs font-semibold text-violet-100 hover:bg-violet-500/30 cursor-pointer">
@@ -812,36 +839,143 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 					</div>
 				}
 
-				<!-- Tab 5: Hangar Stock -->
+				<!-- Tab 5: Full Personal Inventory / Hangar Assets Browser -->
 				if view.ActiveTab == "assets" {
-					<div class="tactical-panel rounded-xl overflow-hidden">
-						if len(view.HangarItems) == 0 {
-							<div class="p-10 text-center space-y-2">
-								<div class="text-sm font-semibold text-slate-200">No hangar items match this filter.</div>
-								<div class="text-xs text-slate-400">Click <strong>Sync Now (Private ESI)</strong> to import hangar materials (automatically deducted from your Weekly Planner shopping list).</div>
-							</div>
-						} else {
-							<div class="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
-								for _, item := range view.HangarItems {
-									<div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 flex items-center gap-3.5 hover:border-violet-400/35 transition">
-										if item.TypeID > 0 {
-											<img
-												src={ EVEItemIconURL(item.TypeID, 64) }
-												alt={ item.TypeName }
-												loading="lazy"
-												class="h-11 w-11 shrink-0 rounded-lg border border-slate-700/90 bg-slate-900 p-1 object-contain"
-												onerror="this.style.display='none'"
-											/>
-										}
-										<div class="min-w-0 flex-1">
-											<div class="text-xs font-semibold text-white truncate" title={ item.TypeName }>{ item.TypeName }</div>
-											<div class="mt-1 font-mono text-xs font-bold text-emerald-300">{ formatUnitsLabel(item.TotalQty) }</div>
-										</div>
+					<div class="space-y-3">
+						<!-- Inventory Valuation Summary Strip -->
+						<div class="tactical-panel rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+							<div class="flex flex-wrap items-center gap-6">
+								<div>
+									<div class="text-[10px] font-mono uppercase tracking-wider text-emerald-300/90">
+										{ i18n.L(ctx, "Estimated Inventory Value (EVE Market Average)", "Estimasi Nilai Inventory (Rata-rata Market EVE)") }
 									</div>
-								}
+									<div class="mt-0.5 text-xl font-mono font-bold text-emerald-300">{ FormatISK(view.TotalHangarValueISK) }</div>
+								</div>
+								<div class="h-8 w-px bg-slate-800 hidden sm:block"></div>
+								<div>
+									<div class="text-[10px] font-mono uppercase tracking-wider text-slate-400">{ i18n.L(ctx, "Distinct Items", "Jenis Barang") }</div>
+									<div class="mt-0.5 text-base font-mono font-bold text-white">{ fmt.Sprintf("%d", view.TotalHangarItems) }</div>
+								</div>
+								<div>
+									<div class="text-[10px] font-mono uppercase tracking-wider text-slate-400">{ i18n.L(ctx, "Total Quantity", "Total Jumlah") }</div>
+									<div class="mt-0.5 text-base font-mono font-bold text-slate-200">{ formatUnitsLabel(view.TotalHangarUnits) }</div>
+								</div>
 							</div>
-							@pilotPaginationBar(view)
-						}
+							<div class="text-[11px] text-slate-400 max-w-md">
+								{ i18n.L(ctx, "Sorted by highest ISK value to help spot idle stock you can sell or reuse in Manufacturing. Click Sync Now (Private ESI) to refresh across all pages.", "Diurutkan dari nilai ISK tertinggi agar mudah melihat barang numpuk yang bisa dijual atau dipakai ulang untuk Manufacturing. Klik Sync Now (Private ESI) untuk memperbarui semua halaman aset.") }
+							</div>
+						</div>
+
+						<div class="tactical-panel rounded-xl overflow-hidden">
+							if len(view.HangarItems) == 0 {
+								<div class="p-10 text-center space-y-2">
+									<div class="text-sm font-semibold text-slate-200">No inventory items match this filter.</div>
+									<div class="text-xs text-slate-400">Click <strong>Sync Now (Private ESI)</strong> to import all personal hangar assets (up to 10,000 items across stations).</div>
+								</div>
+							} else {
+								<div class="overflow-x-auto">
+									<table class="w-full text-left text-xs">
+										<thead class="border-b border-violet-400/20 bg-slate-950/60 font-mono text-[10px] uppercase tracking-wider text-slate-400">
+											<tr>
+												<th class="px-4 py-3">Item</th>
+												<th class="px-3 py-3 text-right">Quantity</th>
+												<th class="px-3 py-3 text-right">Unit Price (Average)</th>
+												<th class="px-3 py-3 text-right">Total Value (ISK)</th>
+												<th class="px-4 py-3 text-right">Action</th>
+											</tr>
+										</thead>
+										<tbody class="divide-y divide-slate-800/80">
+											for _, item := range view.HangarItems {
+												<tr class="hover:bg-violet-500/5 transition">
+													<td class="px-4 py-2.5">
+														<div class="flex items-center gap-3">
+															<img
+																src={ eveAssetIconURL(item) }
+																data-fb1={ fmt.Sprintf("https://images.evetech.net/types/%d/bp?size=64", item.TypeID) }
+																data-fb2={ fmt.Sprintf("https://images.evetech.net/types/%d/render?size=64", item.TypeID) }
+																data-default={ eveDefaultItemIconDataURI() }
+																alt={ item.TypeName }
+																loading="lazy"
+																class={ "h-9 w-9 shrink-0 rounded-lg border bg-slate-900 p-0.5 object-contain " + func() string {
+																	if item.IsBPC {
+																		return "border-violet-400/50"
+																	}
+																	if item.IsBlueprint {
+																		return "border-sky-400/50"
+																	}
+																	return "border-slate-700/90"
+																}() }
+																onerror="if(!this.dataset.step){this.dataset.step='1';this.src=this.dataset.fb1;}else if(this.dataset.step==='1'){this.dataset.step='2';this.src=this.dataset.fb2;}else{this.onerror=null;this.src=this.dataset.default;}"
+															/>
+															<div class="min-w-0">
+																<div class="flex flex-wrap items-center gap-1.5">
+																	<span class="font-semibold text-white text-sm truncate max-w-xs sm:max-w-sm" title={ item.TypeName }>{ item.TypeName }</span>
+																	if item.IsBPC {
+																		<span class="rounded border border-violet-400/55 bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-violet-200">BPC</span>
+																	} else if item.IsBlueprint {
+																		<span class="rounded border border-sky-400/55 bg-sky-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-sky-200">BPO</span>
+																	}
+																</div>
+																<div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
+																	if item.Category != "" {
+																		<span class="rounded border border-violet-400/30 bg-violet-500/10 px-1.5 py-0.5 text-violet-200">{ item.Category }</span>
+																	}
+																	if item.GroupName != "" {
+																		<span>{ item.GroupName }</span>
+																	}
+																	if item.StackCount > 1 {
+																		<span class="text-slate-500">• { fmt.Sprintf("%d stacks", item.StackCount) }</span>
+																	}
+																</div>
+															</div>
+														</div>
+													</td>
+													<td class="px-3 py-2.5 text-right font-mono font-bold text-emerald-300 whitespace-nowrap">
+														{ formatUnitsLabel(item.TotalQty) }
+													</td>
+													<td class="px-3 py-2.5 text-right font-mono text-slate-300 whitespace-nowrap">
+														if item.IsBPC {
+															<span class="rounded border border-slate-700 bg-slate-900/80 px-1.5 py-0.5 text-[10px] text-slate-400" title="Blueprint Copies cannot be traded on the public EVE Market — only via Contracts">Contract Only</span>
+														} else if item.UnitPriceISK > 0 {
+															{ FormatISK(item.UnitPriceISK) }
+														} else {
+															<span class="text-slate-500">—</span>
+														}
+													</td>
+													<td class="px-3 py-2.5 text-right font-mono font-bold text-amber-200 whitespace-nowrap">
+														if item.IsBPC {
+															<span class="text-[10px] font-normal text-slate-500">Not Marketable</span>
+														} else if item.TotalValueISK > 0 {
+															{ FormatISK(item.TotalValueISK) }
+														} else {
+															<span class="text-slate-500">—</span>
+														}
+													</td>
+													<td class="px-4 py-2.5 text-right whitespace-nowrap">
+														if item.IsBlueprint {
+															<a
+																href={ templ.SafeURL(fmt.Sprintf("/manufacture?bp_id=%d&hub=%s", item.TypeID, view.ActiveHub.Key)) }
+																class="rounded border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 transition"
+															>
+																Manufacture →
+															</a>
+														} else {
+															<a
+																href={ templ.SafeURL(fmt.Sprintf("/marketplace?q=%s", url.QueryEscape(item.TypeName))) }
+																class="rounded border border-sky-400/45 bg-sky-500/15 px-2.5 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/30 transition"
+															>
+																Market →
+															</a>
+														}
+													</td>
+												</tr>
+											}
+										</tbody>
+									</table>
+								</div>
+								@pilotPaginationBar(view)
+							}
+						</div>
 					</div>
 				}
 				</div>

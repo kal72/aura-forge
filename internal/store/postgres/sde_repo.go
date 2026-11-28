@@ -60,6 +60,26 @@ func (r *SDERepo) SearchBlueprints(ctx context.Context, query, category string, 
 	return out, rows.Err()
 }
 
+// GetTypeMetaByIDs resolves a batch of EVE TypeIDs to their name, group_name, and category from local sde_types.
+func (r *SDERepo) GetTypeMetaByIDs(ctx context.Context, typeIDs []int32) (map[int32]domain.SDEType, error) {
+	out := make(map[int32]domain.SDEType, len(typeIDs))
+	if len(typeIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `SELECT type_id, name, group_name, category FROM sde_types WHERE type_id = ANY($1)`, typeIDs)
+	if err != nil {
+		return out, fmt.Errorf("batch querying sde_types metadata: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t domain.SDEType
+		if err := rows.Scan(&t.TypeID, &t.Name, &t.GroupName, &t.Category); err == nil {
+			out[t.TypeID] = t
+		}
+	}
+	return out, rows.Err()
+}
+
 // GetTypeNamesByIDs resolves a batch of EVE TypeIDs to human-readable names from local sde_types and sde_blueprints.
 func (r *SDERepo) GetTypeNamesByIDs(ctx context.Context, typeIDs []int32) (map[int32]string, error) {
 	out := make(map[int32]string, len(typeIDs))

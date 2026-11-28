@@ -140,12 +140,26 @@ var compareMetricDefs = []dogmaMetricDef{
 	{AttrID: 48, SectionID: "fitting", Label: "CPU Output", Unit: "tf", Decimals: 0},
 	{AttrID: 11, SectionID: "fitting", Label: "Powergrid Output", Unit: "MW", Decimals: 0},
 	{AttrID: 1132, SectionID: "fitting", Label: "Calibration Points", Unit: "", Decimals: 0},
+	{AttrID: 1153, SectionID: "fitting", Label: "Calibration Cost", Unit: "pts", Decimals: 0, LowerIsBetter: true},
 	{AttrID: 482, SectionID: "fitting", Label: "Capacitor Capacity", Unit: "GJ", Decimals: 0},
 	{AttrID: 55, SectionID: "fitting", Label: "Capacitor Recharge Time", Unit: "s", Scale: 0.001, Decimals: 1, LowerIsBetter: true},
 	{AttrID: 50, SectionID: "fitting", Label: "CPU Usage", Unit: "tf", Decimals: 1, LowerIsBetter: true},
 	{AttrID: 30, SectionID: "fitting", Label: "Powergrid Usage", Unit: "MW", Decimals: 1, LowerIsBetter: true},
 	{AttrID: 6, SectionID: "fitting", Label: "Activation Cost", Unit: "GJ", Decimals: 1, LowerIsBetter: true},
 	{AttrID: 73, SectionID: "fitting", Label: "Cycle Duration", Unit: "s", Scale: 0.001, Decimals: 2, LowerIsBetter: true},
+
+	// Ammo, Charges & Damage Output
+	{AttrID: 114, SectionID: "ammo", Label: "EM Damage", Unit: "HP", Decimals: 1},
+	{AttrID: 118, SectionID: "ammo", Label: "Thermal Damage", Unit: "HP", Decimals: 1},
+	{AttrID: 117, SectionID: "ammo", Label: "Kinetic Damage", Unit: "HP", Decimals: 1},
+	{AttrID: 116, SectionID: "ammo", Label: "Explosive Damage", Unit: "HP", Decimals: 1},
+	{AttrID: 120, SectionID: "ammo", Label: "Weapon Range Multiplier", Unit: "×", Decimals: 2},
+	{AttrID: 517, SectionID: "ammo", Label: "Falloff Multiplier", Unit: "×", Decimals: 2},
+	{AttrID: 244, SectionID: "ammo", Label: "Tracking Speed Multiplier", Unit: "×", Decimals: 2},
+	{AttrID: 604, SectionID: "ammo", Label: "Capacitor Need Multiplier", Unit: "×", Decimals: 2, LowerIsBetter: true},
+	{AttrID: 653, SectionID: "ammo", Label: "Explosion Velocity", Unit: "m/s", Decimals: 1},
+	{AttrID: 654, SectionID: "ammo", Label: "Explosion Radius", Unit: "m", Decimals: 1, LowerIsBetter: true},
+	{AttrID: 281, SectionID: "ammo", Label: "Maximum Flight Time", Unit: "s", Scale: 0.001, Decimals: 2},
 
 	// Defense & Tank
 	{AttrID: 263, SectionID: "defense", Label: "Shield Hit Points", Unit: "HP", Decimals: 0},
@@ -156,15 +170,20 @@ var compareMetricDefs = []dogmaMetricDef{
 	{AttrID: 84, SectionID: "defense", Label: "Armor Repair Amount", Unit: "HP", Decimals: 0},
 	{AttrID: 72, SectionID: "defense", Label: "Shield Capacity Bonus", Unit: "HP", Decimals: 0},
 	{AttrID: 1159, SectionID: "defense", Label: "Armor Hit Points Bonus", Unit: "HP", Decimals: 0},
+	{AttrID: 984, SectionID: "defense", Label: "EM Resistance Bonus", Unit: "%", Decimals: 1},
+	{AttrID: 987, SectionID: "defense", Label: "Thermal Resistance Bonus", Unit: "%", Decimals: 1},
+	{AttrID: 986, SectionID: "defense", Label: "Kinetic Resistance Bonus", Unit: "%", Decimals: 1},
+	{AttrID: 985, SectionID: "defense", Label: "Explosive Resistance Bonus", Unit: "%", Decimals: 1},
 
-	// Navigation & Cargo
+	// Navigation & Drones
 	{AttrID: 37, SectionID: "navigation", Label: "Maximum Velocity", Unit: "m/s", Decimals: 0},
+	{AttrID: 508, SectionID: "navigation", Label: "Orbit Velocity", Unit: "m/s", Decimals: 0},
 	{AttrID: 600, SectionID: "navigation", Label: "Warp Speed", Unit: "AU/s", Decimals: 2},
 	{AttrID: 70, SectionID: "navigation", Label: "Inertia Modifier", Unit: "×", Decimals: 3, LowerIsBetter: true},
-	{FieldKey: "capacity", SectionID: "navigation", Label: "Cargo Capacity", Unit: "m³", Decimals: 0},
-	{FieldKey: "packaged_volume", SectionID: "navigation", Label: "Packaged Volume", Unit: "m³", Decimals: 1, LowerIsBetter: true},
+	{FieldKey: "capacity", SectionID: "navigation", Label: "Cargo / Charge Capacity", Unit: "m³", Decimals: 1},
 	{AttrID: 283, SectionID: "navigation", Label: "Drone Bay", Unit: "m³", Decimals: 0},
 	{AttrID: 1271, SectionID: "navigation", Label: "Drone Bandwidth", Unit: "Mbit/s", Decimals: 0},
+	{AttrID: 1272, SectionID: "navigation", Label: "Drone Bandwidth Used", Unit: "Mbit/s", Decimals: 0, LowerIsBetter: true},
 
 	// Targeting & Offense / Module Effects
 	{AttrID: 76, SectionID: "offense", Label: "Maximum Targeting Range", Unit: "km", Scale: 0.001, Decimals: 1},
@@ -172,11 +191,18 @@ var compareMetricDefs = []dogmaMetricDef{
 	{AttrID: 564, SectionID: "offense", Label: "Scan Resolution", Unit: "mm", Decimals: 0},
 	{AttrID: 54, SectionID: "offense", Label: "Optimal Range", Unit: "km", Scale: 0.001, Decimals: 1},
 	{AttrID: 158, SectionID: "offense", Label: "Accuracy Falloff", Unit: "km", Scale: 0.001, Decimals: 1},
+	{AttrID: 51, SectionID: "offense", Label: "Rate of Fire", Unit: "s", Scale: 0.001, Decimals: 2, LowerIsBetter: true},
+	{AttrID: 160, SectionID: "offense", Label: "Tracking Speed", Unit: "", Decimals: 3},
 	{AttrID: 64, SectionID: "offense", Label: "Damage Multiplier", Unit: "×", Decimals: 2},
+	{AttrID: 204, SectionID: "offense", Label: "Rate of Fire Multiplier", Unit: "×", Decimals: 2, LowerIsBetter: true},
 	{AttrID: 213, SectionID: "offense", Label: "Missile Damage Bonus", Unit: "×", Decimals: 2},
 	{AttrID: 20, SectionID: "offense", Label: "Speed Factor Bonus", Unit: "%", Decimals: 1},
 	{AttrID: 147, SectionID: "offense", Label: "Velocity Bonus", Unit: "%", Decimals: 1},
 	{AttrID: 77, SectionID: "offense", Label: "Mining Yield", Unit: "m³", Decimals: 1},
+
+	// Physical Properties (applies cleanly to every item: Ships, Modules, Ammo, Drones, Materials, Blueprints)
+	{FieldKey: "packaged_volume", SectionID: "physical", Label: "Volume", Unit: "m³", Decimals: 2, LowerIsBetter: true},
+	{FieldKey: "mass", SectionID: "physical", Label: "Mass", Unit: "kg", Decimals: 0, LowerIsBetter: true},
 }
 
 var sectionOrder = []struct {
@@ -184,10 +210,12 @@ var sectionOrder = []struct {
 	Title string
 	Color string
 }{
+	{ID: "ammo", Title: "Damage & Ballistics", Color: "amber"},
 	{ID: "fitting", Title: "Fitting & Capacitor", Color: "amber"},
+	{ID: "offense", Title: "Targeting & Performance", Color: "violet"},
 	{ID: "defense", Title: "Defense & Tank", Color: "sky"},
 	{ID: "navigation", Title: "Navigation, Cargo & Drones", Color: "emerald"},
-	{ID: "offense", Title: "Targeting & Performance", Color: "violet"},
+	{ID: "physical", Title: "Physical Properties", Color: "cyan"},
 }
 
 // BuildItemCompareResult aligns 1–3 ItemSpecDetails into visual comparison sections with relative bars and best-value highlights.
@@ -217,6 +245,10 @@ func BuildItemCompareResult(items []ItemSpecDetail, hub TradeHub) *ItemCompareRe
 			if def.FieldKey == "capacity" {
 				if it.Capacity > 0 {
 					v, ok = it.Capacity, true
+				}
+			} else if def.FieldKey == "mass" {
+				if it.Mass > 0 {
+					v, ok = it.Mass, true
 				}
 			} else if def.FieldKey == "packaged_volume" {
 				pv := it.PackagedVolume

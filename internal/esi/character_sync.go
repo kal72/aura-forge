@@ -338,36 +338,49 @@ type esiCharAsset struct {
 	Quantity   int64 `json:"quantity"`
 }
 
-// SyncAssets fetches hangar assets owned by the character for shopping list deduction.
+// SyncAssets fetches hangar assets owned by the character across X-Pages (up to 10 pages / 10,000 items)
+// for full inventory visibility and shopping list deduction.
 func (c *CharacterSyncClient) SyncAssets(ctx context.Context, token *domain.EVEToken) ([]domain.HangarAsset, error) {
 	validTok, err := c.requireValidToken(ctx, token)
 	if err != nil {
 		return nil, err
 	}
 
-	path := fmt.Sprintf("/characters/%d/assets/?datasource=tranquility", validTok.CharacterID)
-	body, err := c.esiClient.DoGet(ctx, path, validTok.AccessToken, false)
-	if err != nil {
-		return nil, fmt.Errorf("syncing character assets: %w", err)
-	}
-
-	var raw []esiCharAsset
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("decoding character assets: %w", err)
-	}
-
+	const maxAssetPages = 10
 	now := time.Now()
-	assets := make([]domain.HangarAsset, 0, len(raw))
-	for _, r := range raw {
-		assets = append(assets, domain.HangarAsset{
-			ItemID:      r.ItemID,
-			CharacterID: validTok.CharacterID,
-			TypeID:      r.TypeID,
-			TypeName:    fmt.Sprintf("Type #%d", r.TypeID),
-			LocationID:  r.LocationID,
-			Quantity:    r.Quantity,
-			UpdatedAt:   now,
-		})
+	assets := make([]domain.HangarAsset, 0, 128)
+	totalPages := 1
+
+	for page := 1; page <= totalPages && page <= maxAssetPages; page++ {
+		path := fmt.Sprintf("/characters/%d/assets/?datasource=tranquility&page=%d", validTok.CharacterID, page)
+		body, headers, err := c.esiClient.DoGetWithHeaders(ctx, path, validTok.AccessToken, false)
+		if err != nil {
+			if page == 1 {
+				return nil, fmt.Errorf("syncing character assets: %w", err)
+			}
+			break
+		}
+		if page == 1 && headers != nil {
+			if xp, pErr := strconv.Atoi(headers.Get("X-Pages")); pErr == nil && xp > 1 {
+				totalPages = xp
+			}
+		}
+
+		var raw []esiCharAsset
+		if err := json.Unmarshal(body, &raw); err != nil {
+			return nil, fmt.Errorf("decoding character assets page %d: %w", page, err)
+		}
+		for _, r := range raw {
+			assets = append(assets, domain.HangarAsset{
+				ItemID:      r.ItemID,
+				CharacterID: validTok.CharacterID,
+				TypeID:      r.TypeID,
+				TypeName:    fmt.Sprintf("Type #%d", r.TypeID),
+				LocationID:  r.LocationID,
+				Quantity:    r.Quantity,
+				UpdatedAt:   now,
+			})
+		}
 	}
 	return assets, nil
 }
