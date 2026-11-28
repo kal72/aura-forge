@@ -157,6 +157,14 @@ func NewRouterWithAuth(svc *service.CopilotService, authSvc *service.AuthService
 			r.Post("/tree", h.HandleManufactureTree)
 		})
 
+		// Reprocessing & Profit Analyzer (Sell Raw vs Reprocess Minerals vs Own Manufacturing)
+		r.Route("/reprocess", func(r chi.Router) {
+			r.Get("/", h.HandleReprocessPage)
+			r.Get("/search", h.HandleReprocessSearch)
+			r.Get("/hangar-items", h.HandleReprocessHangarItems)
+			r.Post("/analyze", h.HandleReprocessAnalyze)
+		})
+
 		// Aura AI Level-4 Agentic Copilot (Optional OpenAI-Compatible API)
 		r.Route("/ai", func(r chi.Router) {
 			r.Get("/drawer", h.HandleAIDrawer)

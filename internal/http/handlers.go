@@ -61,6 +61,8 @@ type Renderer interface {
 	RenderTactical(w http.ResponseWriter, r *http.Request, data *service.TacticalViewData) error
 	RenderDashboardDailyStrip(w http.ResponseWriter, r *http.Request, strip *domain.DashboardDailyStrip) error
 	RenderAIWeeklyPlanDraft(w http.ResponseWriter, r *http.Request, draft *domain.AIWeeklyPlanDraft, errMsg string) error
+	RenderReprocess(w http.ResponseWriter, r *http.Request, mode service.ModeInfo, settings domain.UserSettings, reproCfg domain.ReprocessSettings, sdeCount int, initialRes *domain.ReprocessAnalysisResult, initialErr string) error
+	RenderReprocessResult(w http.ResponseWriter, r *http.Request, res *domain.ReprocessAnalysisResult, errMsg string) error
 }
 
 // Handlers exposes all HTTP and HTMX endpoints for aura-forge.

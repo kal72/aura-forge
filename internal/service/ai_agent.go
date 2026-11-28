@@ -393,6 +393,9 @@ func buildAuraToolDefinitions(isAdmin bool) []domain.AIToolDefinition {
 		def("evaluate_t2_invention",
 			"Rank live T2 Invention profitability across all 8 canonical T2 presets (or inspect one preset in detail across all 8 Decryptors), computing success probability, best Decryptor, T2 BPC runs/ME, and Net Profit per BPC.",
 			`{"type":"object","properties":{"preset_key":{"type":"string","description":"Optional preset key: all (default), hobgoblin_ii, hammerhead_ii, warrior_ii, damage_control_ii, lse_ii, warp_scrambler_ii, bcs_ii, gyrostabilizer_ii"},"hub":{"type":"string","description":"Trade hub key: jita, amarr, dodixie, rens, hek"},"encryption_skill":{"type":"integer","description":"Encryption Methods skill 1..5 (default 4)"},"datacore_skill":{"type":"integer","description":"Science Datacore skill 1..5 (default 4)"}}}`),
+		def("analyze_reprocessing",
+			"Compare Sell Raw vs Reprocess net profit (after yield, reprocessing tax, Broker Fee, and Sales Tax) for pasted EVE items/ore/loot OR the connected SSO pilot's Personal Hangar. Supports Immediate (Buy Order), Sell Order, and Self-Manufacturing (mineral buy-cost saved) modes.",
+			`{"type":"object","properties":{"paste_text":{"type":"string","description":"Newline-separated EVE items and quantities (e.g. 'Veldspar\t10000\nScordite\t5000'). Leave empty if source='hangar'."},"source":{"type":"string","enum":["clipboard","hangar"],"description":"Use 'hangar' to evaluate the connected SSO pilot's Personal Hangar, or 'clipboard' (default) for paste_text"},"hub":{"type":"string","description":"Trade hub key: jita, amarr, dodixie, rens, hek"},"pricing_mode":{"type":"string","enum":["immediate","sell_order","self_mfg"],"description":"immediate = instant sell to Buy Order (default), sell_order = list Sell Order, self_mfg = keep minerals for own Manufacturing"},"facility_base_yield_pct":{"type":"number","description":"Facility base yield percent (default 50 for NPC Station; e.g. 54 or 55.6 for rigged Upwell refinery)"},"reprocess_tax_percent":{"type":"number","description":"Reprocessing station tax percent (default 5)"}}}`),
 		def("propose_action_card",
 			"Attach a Human-in-the-Loop 1-click Action Card under your reply so the user can approve and execute a concrete action (open a page, save a Pilot Playbook framework, or for Admins: add an item to Catalog or create a Draft Batch/Trade Flip).",
 			`{"type":"object","properties":{"kind":{"type":"string","enum":["open_link","add_catalog","create_batch","save_playbook"]},"entry_type":{"type":"string","enum":["MANUFACTURING","TRADE"],"description":"For create_batch: MANUFACTURING for production runs or TRADE for station trading / arbitrage flips"},"title":{"type":"string"},"description":{"type":"string"},"button_label":{"type":"string"},"item_name":{"type":"string"},"type_id":{"type":"integer"},"category":{"type":"string"},"runs":{"type":"integer"},"output_qty":{"type":"integer"},"unit_sell_price":{"type":"number"},"material_cost":{"type":"number","description":"Total build cost (MFG) or total buy cost (TRADE)"},"daily_volume":{"type":"number"},"playstyle_notes":{"type":"string","description":"For save_playbook: concise operational framework/SOP text to save into Pilot Playbook Memory"},"risk_tolerance":{"type":"string","enum":["CONSERVATIVE","BALANCED","AGGRESSIVE"]},"daily_playtime":{"type":"string","description":"e.g. 30-60 mins/day"},"url":{"type":"string","description":"For open_link kind, relative app path like /manufacture, /marketplace?q=Caracal&hub=amarr, /scanner, /tracker, /pilot, /pi"}},"required":["kind","title","button_label"]}`),
@@ -1264,6 +1267,53 @@ func (s *CopilotService) executeAuraTool(
 		}
 		trace.Summary = summary
 		return toJSON(res), trace, nil
+
+	case "analyze_reprocessing":
+		var args struct {
+			PasteText            string  `json:"paste_text"`
+			Source               string  `json:"source"`
+			Hub                  string  `json:"hub"`
+			PricingMode          string  `json:"pricing_mode"`
+			FacilityBaseYieldPct float64 `json:"facility_base_yield_pct"`
+			ReprocessTaxPercent  float64 `json:"reprocess_tax_percent"`
+		}
+		_ = json.Unmarshal([]byte(argsRaw), &args)
+		hubKey := strings.TrimSpace(args.Hub)
+		if hubKey == "" {
+			hubKey = defaultHub.Key
+		}
+		cfg, _ := s.GetReprocessDefaults(ctx)
+		if args.PricingMode != "" {
+			cfg.PricingMode = domain.ReprocessPricingMode(args.PricingMode)
+		}
+		if args.FacilityBaseYieldPct > 0 {
+			cfg.FacilityBaseYieldPct = args.FacilityBaseYieldPct
+		}
+		if args.ReprocessTaxPercent >= 0 && strings.Contains(argsRaw, "reprocess_tax_percent") {
+			cfg.ReprocessTaxPercent = args.ReprocessTaxPercent
+		}
+
+		var (
+			res *domain.ReprocessAnalysisResult
+			err error
+		)
+		if strings.EqualFold(strings.TrimSpace(args.Source), "hangar") || strings.TrimSpace(args.PasteText) == "" {
+			res, err = s.AnalyzeReprocessHangar(ctx, hubKey, cfg)
+		} else {
+			res, err = s.AnalyzeReprocessClipboard(ctx, args.PasteText, hubKey, cfg)
+		}
+		if err != nil {
+			trace.Error = err.Error()
+			return toJSON(map[string]string{"error": err.Error()}), trace, nil
+		}
+		// Trim item list to top 20 for compact LLM context
+		compact := *res
+		if len(compact.Items) > 20 {
+			compact.Items = compact.Items[:20]
+		}
+		trace.Summary = fmt.Sprintf("Reprocess @ %s: %d Reprocess / %d Sell Raw (Gain %s)",
+			res.Hub.Name, res.ReprocessWinsCount, res.SellRawWinsCount, fmtCompactISK(res.TotalGainOverRawISK))
+		return toJSON(compact), trace, nil
 
 	default:
 		trace.Error = "unknown tool"

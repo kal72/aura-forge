@@ -208,6 +208,18 @@ func (s *CopilotService) runOfficialCCPSDEImport(ctx context.Context, metaURL, z
 		}
 	}
 
+	// 4B. Parse & upsert reprocessing materials (typeMaterials.jsonl)
+	if repRepo, ok := s.sde.(domain.SDEReprocessRepository); ok && repRepo != nil {
+		if repMats, repCount, rErr := ParseCCPSDEReprocessMaterials(tmpPath); rErr == nil && len(repMats) > 0 {
+			s.sdeImport.setStage("saving", fmt.Sprintf("Saving %d reprocessing material recipes (%d lines) to PostgreSQL...", len(repMats), repCount))
+			if err := repRepo.UpsertReprocessMaterials(ctx, repMats); err != nil {
+				log.Printf("[WARN] Failed upserting CCP SDE reprocessing materials: %v", err)
+			} else {
+				log.Printf("[INFO] Imported %d reprocessing items (%d output material lines) from typeMaterials.jsonl.", len(repMats), repCount)
+			}
+		}
+	}
+
 	if ext, ok := s.sde.(domain.SDEExtendedRepository); ok && ext != nil {
 		_ = ext.SaveSDEMetadata(ctx, &domain.SDEMetadata{
 			BuildNumber:     buildNum,
@@ -869,6 +881,79 @@ func normalizeSDECategory(raw string) string {
 	default:
 		return strings.TrimSpace(raw)
 	}
+}
+
+type ccpTypeMaterialEntry struct {
+	MaterialTypeID int32 `json:"materialTypeID"`
+	TypeID         int32 `json:"typeID"`
+	Quantity       int   `json:"quantity"`
+}
+
+type ccpTypeMaterialsRow struct {
+	Key       int32                  `json:"_key"`
+	Materials []ccpTypeMaterialEntry `json:"materials"`
+}
+
+// ParseCCPSDEReprocessMaterials reads typeMaterials.jsonl from an official CCP SDE JSONL ZIP archive
+// and returns base reprocessing material outputs keyed by source TypeID.
+func ParseCCPSDEReprocessMaterials(zipPath string) (map[int32][]domain.SDEReprocessMaterial, int, error) {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, 0, fmt.Errorf("opening CCP SDE zip for typeMaterials: %w", err)
+	}
+	defer zr.Close()
+
+	var target *zip.File
+	for _, f := range zr.File {
+		if strings.EqualFold(filepath.Base(f.Name), "typematerials.jsonl") {
+			target = f
+			break
+		}
+	}
+	if target == nil {
+		return nil, 0, fmt.Errorf("typeMaterials.jsonl not found in CCP SDE zip")
+	}
+
+	rc, err := target.Open()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rc.Close()
+
+	out := make(map[int32][]domain.SDEReprocessMaterial, 12000)
+	totalLines := 0
+	sc := bufio.NewScanner(rc)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var row ccpTypeMaterialsRow
+		if json.Unmarshal(line, &row) != nil || row.Key <= 0 || len(row.Materials) == 0 {
+			continue
+		}
+		mats := make([]domain.SDEReprocessMaterial, 0, len(row.Materials))
+		for _, m := range row.Materials {
+			matID := m.MaterialTypeID
+			if matID <= 0 {
+				matID = m.TypeID
+			}
+			if matID <= 0 || m.Quantity <= 0 {
+				continue
+			}
+			mats = append(mats, domain.SDEReprocessMaterial{
+				TypeID:         row.Key,
+				MaterialTypeID: matID,
+				Quantity:       m.Quantity,
+			})
+			totalLines++
+		}
+		if len(mats) > 0 {
+			out[row.Key] = mats
+		}
+	}
+	return out, totalLines, sc.Err()
 }
 
 func inferTechLevel(metaGroupID int, name string) int {

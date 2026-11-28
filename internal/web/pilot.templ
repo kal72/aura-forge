@@ -861,8 +861,16 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 									<div class="mt-0.5 text-base font-mono font-bold text-slate-200">{ formatUnitsLabel(view.TotalHangarUnits) }</div>
 								</div>
 							</div>
-							<div class="text-[11px] text-slate-400 max-w-md">
-								{ i18n.L(ctx, "Sorted by highest ISK value to help spot idle stock you can sell or reuse in Manufacturing. Click Sync Now (Private ESI) to refresh across all pages.", "Diurutkan dari nilai ISK tertinggi agar mudah melihat barang numpuk yang bisa dijual atau dipakai ulang untuk Manufacturing. Klik Sync Now (Private ESI) untuk memperbarui semua halaman aset.") }
+							<div class="flex flex-wrap items-center gap-3">
+								<div class="text-[11px] text-slate-400 max-w-md">
+									{ i18n.L(ctx, "Sorted by highest ISK value to help spot idle stock you can sell or reuse in Manufacturing. Click Sync Now (Private ESI) to refresh across all pages.", "Diurutkan dari nilai ISK tertinggi agar mudah melihat barang numpuk yang bisa dijual atau dipakai ulang untuk Manufacturing. Klik Sync Now (Private ESI) untuk memperbarui semua halaman aset.") }
+								</div>
+								<a
+									href="/reprocess?source=hangar"
+									class="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 transition whitespace-nowrap"
+								>
+									<span>Analyze Reprocess Profit →</span>
+								</a>
 							</div>
 						</div>
 

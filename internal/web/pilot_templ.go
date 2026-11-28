@@ -2086,20 +2086,20 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 225, "</div></div></div><div class=\"text-[11px] text-slate-400 max-w-md\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 225, "</div></div></div><div class=\"flex flex-wrap items-center gap-3\"><div class=\"text-[11px] text-slate-400 max-w-md\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var96 string
 					templ_7745c5c3_Var96, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.L(ctx, "Sorted by highest ISK value to help spot idle stock you can sell or reuse in Manufacturing. Click Sync Now (Private ESI) to refresh across all pages.", "Diurutkan dari nilai ISK tertinggi agar mudah melihat barang numpuk yang bisa dijual atau dipakai ulang untuk Manufacturing. Klik Sync Now (Private ESI) untuk memperbarui semua halaman aset."))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 865, Col: 368}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 866, Col: 369}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var96))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 226, "</div></div><div class=\"tactical-panel rounded-xl overflow-hidden\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 226, "</div><a href=\"/reprocess?source=hangar\" class=\"inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 transition whitespace-nowrap\"><span>Analyze Reprocess Profit →</span></a></div></div><div class=\"tactical-panel rounded-xl overflow-hidden\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -2138,7 +2138,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 							var templ_7745c5c3_Var98 string
 							templ_7745c5c3_Var98, templ_7745c5c3_Err = templ.JoinStringErrs(eveAssetIconURL(item))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 893, Col: 43}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 901, Col: 43}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var98))
 							if templ_7745c5c3_Err != nil {
@@ -2151,7 +2151,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 							var templ_7745c5c3_Var99 string
 							templ_7745c5c3_Var99, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("https://images.evetech.net/types/%d/bp?size=64", item.TypeID))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 894, Col: 101}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 902, Col: 101}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var99))
 							if templ_7745c5c3_Err != nil {
@@ -2164,7 +2164,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 							var templ_7745c5c3_Var100 string
 							templ_7745c5c3_Var100, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("https://images.evetech.net/types/%d/render?size=64", item.TypeID))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 895, Col: 105}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 903, Col: 105}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var100))
 							if templ_7745c5c3_Err != nil {
@@ -2177,7 +2177,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 							var templ_7745c5c3_Var101 string
 							templ_7745c5c3_Var101, templ_7745c5c3_Err = templ.JoinStringErrs(eveDefaultItemIconDataURI())
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 896, Col: 58}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 904, Col: 58}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var101))
 							if templ_7745c5c3_Err != nil {
@@ -2190,7 +2190,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 							var templ_7745c5c3_Var102 string
 							templ_7745c5c3_Var102, templ_7745c5c3_Err = templ.JoinStringErrs(item.TypeName)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 897, Col: 35}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 905, Col: 35}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var102))
 							if templ_7745c5c3_Err != nil {
@@ -2216,7 +2216,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 							var templ_7745c5c3_Var104 string
 							templ_7745c5c3_Var104, templ_7745c5c3_Err = templ.JoinStringErrs(item.TypeName)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 912, Col: 115}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 920, Col: 115}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var104))
 							if templ_7745c5c3_Err != nil {
@@ -2229,7 +2229,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 							var templ_7745c5c3_Var105 string
 							templ_7745c5c3_Var105, templ_7745c5c3_Err = templ.JoinStringErrs(item.TypeName)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 912, Col: 133}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 920, Col: 133}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var105))
 							if templ_7745c5c3_Err != nil {
@@ -2262,7 +2262,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 								var templ_7745c5c3_Var106 string
 								templ_7745c5c3_Var106, templ_7745c5c3_Err = templ.JoinStringErrs(item.Category)
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 921, Col: 130}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 929, Col: 130}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var106))
 								if templ_7745c5c3_Err != nil {
@@ -2281,7 +2281,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 								var templ_7745c5c3_Var107 string
 								templ_7745c5c3_Var107, templ_7745c5c3_Err = templ.JoinStringErrs(item.GroupName)
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 924, Col: 40}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 932, Col: 40}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var107))
 								if templ_7745c5c3_Err != nil {
@@ -2300,7 +2300,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 								var templ_7745c5c3_Var108 string
 								templ_7745c5c3_Var108, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d stacks", item.StackCount))
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 927, Col: 94}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 935, Col: 94}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var108))
 								if templ_7745c5c3_Err != nil {
@@ -2318,7 +2318,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 							var templ_7745c5c3_Var109 string
 							templ_7745c5c3_Var109, templ_7745c5c3_Err = templ.JoinStringErrs(formatUnitsLabel(item.TotalQty))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 934, Col: 47}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 942, Col: 47}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var109))
 							if templ_7745c5c3_Err != nil {
@@ -2337,7 +2337,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 								var templ_7745c5c3_Var110 string
 								templ_7745c5c3_Var110, templ_7745c5c3_Err = templ.JoinStringErrs(FormatISK(item.UnitPriceISK))
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 940, Col: 45}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 948, Col: 45}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var110))
 								if templ_7745c5c3_Err != nil {
@@ -2362,7 +2362,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 								var templ_7745c5c3_Var111 string
 								templ_7745c5c3_Var111, templ_7745c5c3_Err = templ.JoinStringErrs(FormatISK(item.TotalValueISK))
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 949, Col: 46}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/pilot.templ`, Line: 957, Col: 46}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var111))
 								if templ_7745c5c3_Err != nil {

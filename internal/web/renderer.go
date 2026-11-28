@@ -238,3 +238,13 @@ func (tr *TemplRenderer) RenderAIWeeklyPlanDraft(w http.ResponseWriter, r *http.
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	return AIWeeklyPlanDraftPartial(draft, errMsg).Render(r.Context(), w)
 }
+
+func (tr *TemplRenderer) RenderReprocess(w http.ResponseWriter, r *http.Request, mode service.ModeInfo, settings domain.UserSettings, reproCfg domain.ReprocessSettings, sdeCount int, initialRes *domain.ReprocessAnalysisResult, initialErr string) error {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	return ReprocessPage(mode, settings, reproCfg, sdeCount, initialRes, initialErr).Render(r.Context(), w)
+}
+
+func (tr *TemplRenderer) RenderReprocessResult(w http.ResponseWriter, r *http.Request, res *domain.ReprocessAnalysisResult, errMsg string) error {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	return ReprocessResultPartial(res, errMsg).Render(r.Context(), w)
+}

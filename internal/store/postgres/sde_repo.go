@@ -60,21 +60,155 @@ func (r *SDERepo) SearchBlueprints(ctx context.Context, query, category string, 
 	return out, rows.Err()
 }
 
-// GetTypeMetaByIDs resolves a batch of EVE TypeIDs to their name, group_name, and category from local sde_types.
+// GetTypeMetaByIDs resolves a batch of EVE TypeIDs to their name, group_name, category, volume_m3, and portion_size from local sde_types.
 func (r *SDERepo) GetTypeMetaByIDs(ctx context.Context, typeIDs []int32) (map[int32]domain.SDEType, error) {
 	out := make(map[int32]domain.SDEType, len(typeIDs))
 	if len(typeIDs) == 0 {
 		return out, nil
 	}
-	rows, err := r.pool.Query(ctx, `SELECT type_id, name, group_name, category FROM sde_types WHERE type_id = ANY($1)`, typeIDs)
+	rows, err := r.pool.Query(ctx, `SELECT type_id, name, group_name, category, volume_m3, portion_size FROM sde_types WHERE type_id = ANY($1)`, typeIDs)
 	if err != nil {
 		return out, fmt.Errorf("batch querying sde_types metadata: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var t domain.SDEType
-		if err := rows.Scan(&t.TypeID, &t.Name, &t.GroupName, &t.Category); err == nil {
+		if err := rows.Scan(&t.TypeID, &t.Name, &t.GroupName, &t.Category, &t.VolumeM3, &t.PortionSize); err == nil {
 			out[t.TypeID] = t
+		}
+	}
+	return out, rows.Err()
+}
+
+// UpsertReprocessMaterials bulk-upserts CCP SDE typeMaterials reprocessing outputs into PostgreSQL.
+func (r *SDERepo) UpsertReprocessMaterials(ctx context.Context, materials map[int32][]domain.SDEReprocessMaterial) error {
+	if len(materials) == 0 {
+		return nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("starting reprocess materials transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	const batchSize = 2500
+	touched := make([]int32, 0, len(materials))
+	flatType := make([]int32, 0, len(materials)*3)
+	flatMat := make([]int32, 0, len(materials)*3)
+	flatQty := make([]int32, 0, len(materials)*3)
+
+	for typeID, mats := range materials {
+		if typeID <= 0 || len(mats) == 0 {
+			continue
+		}
+		touched = append(touched, typeID)
+		for _, m := range mats {
+			if m.MaterialTypeID <= 0 || m.Quantity <= 0 {
+				continue
+			}
+			flatType = append(flatType, typeID)
+			flatMat = append(flatMat, m.MaterialTypeID)
+			flatQty = append(flatQty, int32(m.Quantity))
+		}
+	}
+
+	for start := 0; start < len(touched); start += batchSize {
+		end := start + batchSize
+		if end > len(touched) {
+			end = len(touched)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sde_reprocess_materials WHERE type_id = ANY($1::int[])`, touched[start:end]); err != nil {
+			return fmt.Errorf("clearing sde_reprocess_materials: %w", err)
+		}
+	}
+
+	for start := 0; start < len(flatType); start += batchSize {
+		end := start + batchSize
+		if end > len(flatType) {
+			end = len(flatType)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO sde_reprocess_materials (type_id, material_type_id, quantity)
+			SELECT * FROM UNNEST($1::int[], $2::int[], $3::int[])
+			ON CONFLICT (type_id, material_type_id) DO UPDATE SET
+				quantity = EXCLUDED.quantity
+		`, flatType[start:end], flatMat[start:end], flatQty[start:end]); err != nil {
+			return fmt.Errorf("bulk upserting sde_reprocess_materials: %w", err)
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
+// GetReprocessMaterials batch-loads reprocessing outputs for a list of EVE TypeIDs.
+func (r *SDERepo) GetReprocessMaterials(ctx context.Context, typeIDs []int32) (map[int32][]domain.SDEReprocessMaterial, error) {
+	out := make(map[int32][]domain.SDEReprocessMaterial)
+	if len(typeIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT type_id, material_type_id, quantity
+		FROM sde_reprocess_materials
+		WHERE type_id = ANY($1::int[])
+		ORDER BY type_id ASC, quantity DESC, material_type_id ASC
+	`, typeIDs)
+	if err != nil {
+		return out, fmt.Errorf("querying sde_reprocess_materials: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m domain.SDEReprocessMaterial
+		if err := rows.Scan(&m.TypeID, &m.MaterialTypeID, &m.Quantity); err == nil {
+			out[m.TypeID] = append(out[m.TypeID], m)
+		}
+	}
+	return out, rows.Err()
+}
+
+// CountReprocessMaterials returns how many distinct items have reprocessing data stored in PostgreSQL.
+func (r *SDERepo) CountReprocessMaterials(ctx context.Context) (int, error) {
+	var count int
+	if err := r.pool.QueryRow(ctx, `SELECT COUNT(DISTINCT type_id) FROM sde_reprocess_materials`).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// SearchReprocessableTypes searches items that exist in sde_reprocess_materials for the /reprocess Browse tab.
+func (r *SDERepo) SearchReprocessableTypes(ctx context.Context, query, category string, limit int) ([]domain.SDEType, error) {
+	if limit <= 0 || limit > 80 {
+		limit = 30
+	}
+	q := strings.TrimSpace(query)
+	cat := strings.ToLower(strings.TrimSpace(category))
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT t.type_id, t.name, t.group_name, t.category, t.volume_m3, t.portion_size
+		FROM sde_types t
+		WHERE EXISTS (SELECT 1 FROM sde_reprocess_materials rm WHERE rm.type_id = t.type_id)
+		  AND ($1 = '' OR LOWER(t.name) LIKE '%' || LOWER($1) || '%' OR LOWER(t.group_name) LIKE '%' || LOWER($1) || '%')
+		  AND (
+			$2 = '' OR $2 = 'all'
+			OR ($2 = 'asteroid' AND (LOWER(t.category) = 'asteroid' OR LOWER(t.group_name) LIKE '%ore%' OR LOWER(t.group_name) LIKE '%ice%'))
+			OR ($2 = 'module' AND (LOWER(t.category) = 'module' OR LOWER(t.group_name) LIKE '%rig%'))
+			OR ($2 = 'ship' AND LOWER(t.category) = 'ship')
+			OR ($2 = 'charge' AND (LOWER(t.category) = 'charge' OR LOWER(t.category) = 'drone'))
+		  )
+		ORDER BY
+			CASE WHEN LOWER(t.category) = 'asteroid' THEN 0 ELSE 1 END ASC,
+			t.name ASC
+		LIMIT $3
+	`, q, cat, limit)
+	if err != nil {
+		return nil, fmt.Errorf("searching reprocessable sde_types: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]domain.SDEType, 0, limit)
+	for rows.Next() {
+		var t domain.SDEType
+		if err := rows.Scan(&t.TypeID, &t.Name, &t.GroupName, &t.Category, &t.VolumeM3, &t.PortionSize); err == nil {
+			out = append(out, t)
 		}
 	}
 	return out, rows.Err()
