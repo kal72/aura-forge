@@ -31,8 +31,34 @@ const (
 var (
 	ErrErrorLimitReached = errors.New("ESI error limit threshold reached; pausing requests until X-ESI-Error-Limit-Reset")
 	ErrRateLimitCooldown = errors.New("ESI rate-limit/downtime cooldown active (Retry-After); pausing requests")
+	ErrESIDowntime       = errors.New("EVE Online (Tranquility) Downtime")
 	ErrSSODisabled       = errors.New("EVE SSO is not configured (set ESI_CLIENT_ID and ESI_CLIENT_SECRET in .env to enable)")
 )
+
+// IsDowntimeResponse detects CCP EVE Online Daily Downtime, Tranquility server startup,
+// or regional market opening (e.g. HTTP 520 MktMarketOpening, 502/503/504).
+func IsDowntimeResponse(statusCode int, body string) bool {
+	if statusCode == http.StatusBadGateway || statusCode == http.StatusServiceUnavailable ||
+		statusCode == http.StatusGatewayTimeout || statusCode == 520 {
+		return true
+	}
+	low := strings.ToLower(body)
+	return strings.Contains(low, "mktmarketopening") ||
+		strings.Contains(low, "downtime") ||
+		strings.Contains(low, "starting up") ||
+		strings.Contains(low, "shutting down") ||
+		strings.Contains(low, "tranquility is offline") ||
+		strings.Contains(low, "server is currently")
+}
+
+// DowntimeMessage returns a clear, beginner-friendly explanation for CCP EVE Online downtime responses.
+func DowntimeMessage(body string) string {
+	low := strings.ToLower(body)
+	if strings.Contains(low, "mktmarketopening") {
+		return "EVE Online (Tranquility) just finished Daily Downtime — regional market is still opening (MktMarketOpening). Please wait 2–5 minutes and try again."
+	}
+	return "EVE Online server (Tranquility) is currently undergoing Daily Downtime / maintenance (daily at 11:00 UTC / 18:00 WIB). Please try again in a few minutes."
+}
 
 type inflightCall struct {
 	done    chan struct{}
@@ -53,6 +79,8 @@ type Client struct {
 	errorLimitRemain int32
 	errorResetAt     time.Time
 	cooldownUntil    time.Time
+	downtimeUntil    time.Time
+	downtimeReason   string
 
 	inflightMu sync.Mutex
 	inflight   map[string]*inflightCall
@@ -95,6 +123,32 @@ func (c *Client) maybeResetErrorLimitLocked() {
 	if c.errorLimitRemain < MinErrorLimitRemain && !c.errorResetAt.IsZero() && time.Now().After(c.errorResetAt) {
 		c.errorLimitRemain = 100
 		c.errorResetAt = time.Time{}
+	}
+}
+
+// IsInDowntime reports whether CCP EVE Online ESI recently returned a Daily Downtime or market startup error.
+func (c *Client) IsInDowntime() (bool, string) {
+	c.rateMu.Lock()
+	defer c.rateMu.Unlock()
+	if !c.downtimeUntil.IsZero() && time.Now().Before(c.downtimeUntil) {
+		return true, c.downtimeReason
+	}
+	return false, ""
+}
+
+func (c *Client) recordDowntime(reason string) {
+	c.rateMu.Lock()
+	defer c.rateMu.Unlock()
+	c.downtimeUntil = time.Now().Add(2 * time.Minute)
+	c.downtimeReason = reason
+}
+
+func (c *Client) clearDowntime() {
+	c.rateMu.Lock()
+	defer c.rateMu.Unlock()
+	if !c.downtimeUntil.IsZero() {
+		c.downtimeUntil = time.Time{}
+		c.downtimeReason = ""
 	}
 }
 
@@ -208,6 +262,7 @@ func (c *Client) executeGet(ctx context.Context, fullURL, path, cacheKey, access
 	c.trackRateHeaders(resp.StatusCode, resp.Header)
 
 	if resp.StatusCode == http.StatusNotModified && cacheFound {
+		c.clearDowntime()
 		expiresAt := parseExpiresHeader(resp.Header.Get("Expires"))
 		if useCache && c.cache != nil {
 			_ = c.cache.Set(ctx, cacheKey, cachedData, cachedETag, expiresAt)
@@ -221,9 +276,20 @@ func (c *Client) executeGet(ctx context.Context, fullURL, path, cacheKey, access
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.Header.Clone(), fmt.Errorf("ESI GET %s returned status %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
+		bodyStr := strings.TrimSpace(string(body))
+		if IsDowntimeResponse(resp.StatusCode, bodyStr) {
+			msg := DowntimeMessage(bodyStr)
+			c.recordDowntime(msg)
+			// Serve stale cached data silently during CCP downtime if available
+			if cacheFound && len(cachedData) > 0 {
+				return cachedData, resp.Header.Clone(), nil
+			}
+			return nil, resp.Header.Clone(), fmt.Errorf("%w: %s", ErrESIDowntime, msg)
+		}
+		return nil, resp.Header.Clone(), fmt.Errorf("ESI GET %s returned status %d: %s", path, resp.StatusCode, bodyStr)
 	}
 
+	c.clearDowntime()
 	if useCache && c.cache != nil {
 		etag := resp.Header.Get("ETag")
 		expiresAt := parseExpiresHeader(resp.Header.Get("Expires"))
@@ -268,9 +334,16 @@ func (c *Client) DoPost(ctx context.Context, path string, payload any) ([]byte, 
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("ESI POST %s returned status %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
+		bodyStr := strings.TrimSpace(string(body))
+		if IsDowntimeResponse(resp.StatusCode, bodyStr) {
+			msg := DowntimeMessage(bodyStr)
+			c.recordDowntime(msg)
+			return nil, fmt.Errorf("%w: %s", ErrESIDowntime, msg)
+		}
+		return nil, fmt.Errorf("ESI POST %s returned status %d: %s", path, resp.StatusCode, bodyStr)
 	}
 
+	c.clearDowntime()
 	return body, nil
 }
 

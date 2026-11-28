@@ -577,6 +577,19 @@ templ Layout(title string, activeNav string, mode service.ModeInfo) {
 
 				<!-- Main Content -->
 				<main class="relative mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+					if mode.ESIDowntime {
+						<div class="mb-5 flex items-start gap-3 rounded-xl border border-amber-400/55 bg-amber-500/15 px-4 py-3 text-xs text-amber-100 shadow-[0_0_18px_rgba(245,158,11,0.18)]">
+							<span class="mt-0.5 flex h-2.5 w-2.5 shrink-0 rounded-full bg-amber-400 animate-pulse"></span>
+							<div class="space-y-0.5">
+								<div class="font-bold text-amber-200">
+									{ i18n.L(ctx, "EVE Online Server Downtime (Tranquility Maintenance)", "Server EVE Online Sedang Downtime (Maintenance Tranquility)") }
+								</div>
+								<div class="text-amber-100/90">
+									{ i18n.L(ctx, "CCP EVE Online servers are currently undergoing Daily Downtime or opening regional markets (daily at 11:00 UTC / 18:00 WIB). Cached data is shown where available — live ESI prices will resume automatically in a few minutes.", "Server CCP EVE Online sedang Daily Downtime atau membuka market region (rutin setiap hari 18:00 WIB / 11:00 UTC). Data cache ditampilkan bila tersedia — data ESI live akan normal kembali dalam beberapa menit.") }
+								</div>
+							</div>
+						</div>
+					}
 					{ children... }
 				</main>
 

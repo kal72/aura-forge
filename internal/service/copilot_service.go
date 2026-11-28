@@ -29,9 +29,16 @@ type ModeInfo struct {
 	WalletBalance float64         `json:"wallet_balance"`
 	ModeLabel     string          `json:"mode_label"`
 	StatusHint    string          `json:"status_hint"`
-	CurrentUser   *domain.AppUser `json:"current_user,omitempty"`
-	PriceSync     PriceSyncStatus `json:"price_sync"`
-	AI            domain.AIStatus `json:"ai"`
+	CurrentUser        *domain.AppUser `json:"current_user,omitempty"`
+	PriceSync          PriceSyncStatus `json:"price_sync"`
+	AI                 domain.AIStatus `json:"ai"`
+	ESIDowntime        bool            `json:"esi_downtime"`
+	ESIDowntimeMessage string          `json:"esi_downtime_message,omitempty"`
+}
+
+// ESIDowntimeReporter is optionally implemented by esi.PublicMarketClient to surface active CCP downtime.
+type ESIDowntimeReporter interface {
+	IsInDowntime() (bool, string)
 }
 
 // IsAdmin returns true for authenticated administrators (and in auth-less unit test routers where CurrentUser is nil).
@@ -198,15 +205,23 @@ func (s *CopilotService) GetModeInfo(ctx context.Context) ModeInfo {
 	if s.aiProvider != nil {
 		aiStatus = s.aiProvider.Status()
 	}
+	var esiDowntime bool
+	var esiDowntimeMsg string
+	if dt, ok := s.market.(ESIDowntimeReporter); ok && dt != nil {
+		esiDowntime, esiDowntimeMsg = dt.IsInDowntime()
+	}
+
 	ssoEnabled := s.sso != nil && s.sso.IsEnabled()
 	if !ssoEnabled {
 		return ModeInfo{
-			SSOEnabled:  false,
-			ModeLabel:   "Public ESI Active",
-			StatusHint:  "Optional: Set ESI_CLIENT_ID & SECRET in .env for Character Auto-Sync",
-			CurrentUser: currentUser,
-			PriceSync:   priceSync,
-			AI:          aiStatus,
+			SSOEnabled:         false,
+			ModeLabel:          "Public ESI Active",
+			StatusHint:         "Optional: Set ESI_CLIENT_ID & SECRET in .env for Character Auto-Sync",
+			CurrentUser:        currentUser,
+			PriceSync:          priceSync,
+			AI:                 aiStatus,
+			ESIDowntime:        esiDowntime,
+			ESIDowntimeMessage: esiDowntimeMsg,
 		}
 	}
 
@@ -217,28 +232,32 @@ func (s *CopilotService) GetModeInfo(ctx context.Context) ModeInfo {
 				walletBal = prof.WalletBalance
 			}
 			return ModeInfo{
-				SSOEnabled:    true,
-				SSOConnected:  true,
-				CharacterID:   tok.CharacterID,
-				CharacterName: tok.CharacterName,
-				WalletBalance: walletBal,
-				ModeLabel:     "EVE SSO Connected",
-				StatusHint:    fmt.Sprintf("Connected as %s", tok.CharacterName),
-				CurrentUser:   currentUser,
-				PriceSync:     priceSync,
-				AI:            aiStatus,
+				SSOEnabled:         true,
+				SSOConnected:       true,
+				CharacterID:        tok.CharacterID,
+				CharacterName:      tok.CharacterName,
+				WalletBalance:      walletBal,
+				ModeLabel:          "EVE SSO Connected",
+				StatusHint:         fmt.Sprintf("Connected as %s", tok.CharacterName),
+				CurrentUser:        currentUser,
+				PriceSync:          priceSync,
+				AI:                 aiStatus,
+				ESIDowntime:        esiDowntime,
+				ESIDowntimeMessage: esiDowntimeMsg,
 			}
 		}
 	}
 
 	return ModeInfo{
-		SSOEnabled:   true,
-		SSOConnected: false,
-		ModeLabel:    "Public ESI Active",
-		StatusHint:   "EVE SSO Ready: Click Connect EVE SSO to synchronize your character",
-		CurrentUser:  currentUser,
-		PriceSync:    priceSync,
-		AI:           aiStatus,
+		SSOEnabled:         true,
+		SSOConnected:       false,
+		ModeLabel:          "Public ESI Active",
+		StatusHint:         "EVE SSO Ready: Click Connect EVE SSO to synchronize your character",
+		CurrentUser:        currentUser,
+		PriceSync:          priceSync,
+		AI:                 aiStatus,
+		ESIDowntime:        esiDowntime,
+		ESIDowntimeMessage: esiDowntimeMsg,
 	}
 }
 
