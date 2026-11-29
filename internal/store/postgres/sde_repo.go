@@ -1033,27 +1033,49 @@ func (r *SDERepo) SearchTacticalShips(ctx context.Context, hullClass, query stri
 }
 
 // SearchTacticalModules searches local sde_types for modules, rigs, drones, or charges (0 ESI calls).
+// Supports optional charge subtype notation such as "charge:laser", "charge:missile", "charge:hybrid",
+// "charge:projectile", "charge:cap", or "charge:script".
 func (r *SDERepo) SearchTacticalModules(ctx context.Context, slotKind, query string, limit int) ([]domain.SDEType, error) {
 	if limit <= 0 || limit > 80 {
-		limit = 30
+		limit = 36
 	}
-	slotKind = strings.ToLower(strings.TrimSpace(slotKind))
+	rawSlot := strings.ToLower(strings.TrimSpace(slotKind))
+	slotBase := rawSlot
+	subFilter := ""
+	if parts := strings.SplitN(rawSlot, ":", 2); len(parts) == 2 {
+		slotBase = strings.TrimSpace(parts[0])
+		subFilter = strings.TrimSpace(parts[1])
+	}
 	query = strings.TrimSpace(query)
 
-	filterClause := "LOWER(name) NOT LIKE '%blueprint%' AND LOWER(name) NOT LIKE '%skin%' AND LOWER(category) <> 'ship'"
-	switch slotKind {
+	filterClause := "LOWER(name) NOT LIKE '%blueprint%' AND LOWER(name) NOT LIKE '%skin%' AND LOWER(category) NOT IN ('ship', 'ships', 'blueprints', 'skins & apparel', 'skills')"
+	switch slotBase {
 	case "rig":
-		filterClause += " AND (LOWER(group_name) LIKE '%rig%' OR LOWER(name) LIKE '%small %' OR LOWER(name) LIKE '%medium %' OR LOWER(name) LIKE '%large %') AND LOWER(group_name) LIKE '%rig%'"
+		filterClause += " AND LOWER(category) IN ('rigs', 'rig')"
 	case "drone":
-		filterClause += " AND (LOWER(category) = 'drone' OR LOWER(group_name) LIKE '%drone%')"
+		filterClause += " AND LOWER(category) IN ('drones', 'drone')"
 	case "charge":
-		filterClause += " AND (LOWER(category) = 'charge' OR LOWER(group_name) LIKE '%missile%' OR LOWER(group_name) LIKE '%rocket%' OR LOWER(group_name) LIKE '%torpedo%' OR LOWER(group_name) LIKE '%charge%' OR LOWER(group_name) LIKE '%crystal%' OR LOWER(group_name) LIKE '%projectile%' OR LOWER(group_name) LIKE '%hybrid%')"
+		filterClause += " AND LOWER(category) IN ('ammunition', 'charge') AND LOWER(group_name) NOT LIKE 'structure %' AND LOWER(group_name) NOT LIKE '%command burst%' AND LOWER(group_name) NOT LIKE '%festival%'"
+		switch subFilter {
+		case "laser":
+			filterClause += " AND (LOWER(group_name) LIKE '%frequency crystal%' OR LOWER(group_name) LIKE '%laser crystal%')"
+		case "missile":
+			filterClause += " AND (LOWER(group_name) LIKE '%missile%' OR LOWER(group_name) LIKE '%rocket%' OR LOWER(group_name) LIKE '%torpedo%')"
+		case "hybrid":
+			filterClause += " AND (LOWER(group_name) LIKE '%hybrid%' OR LOWER(group_name) LIKE '%blaster%' OR LOWER(group_name) LIKE '%railgun%')"
+		case "projectile":
+			filterClause += " AND (LOWER(group_name) LIKE '%projectile%' OR LOWER(group_name) LIKE '%autocannon%' OR LOWER(group_name) LIKE '%artillery%')"
+		case "cap":
+			filterClause += " AND LOWER(group_name) = 'capacitor booster charge'"
+		case "script":
+			filterClause += " AND (LOWER(group_name) LIKE '%script%' OR LOWER(group_name) LIKE '%probe%' OR LOWER(group_name) = 'nanite repair paste')"
+		}
 	case "high":
-		filterClause += " AND (LOWER(group_name) LIKE '%turret%' OR LOWER(group_name) LIKE '%launcher%' OR LOWER(group_name) LIKE '%weapon%' OR LOWER(group_name) LIKE '%laser%' OR LOWER(group_name) LIKE '%railgun%' OR LOWER(group_name) LIKE '%blaster%' OR LOWER(group_name) LIKE '%projectile%' OR LOWER(group_name) LIKE '%neut%' OR LOWER(group_name) LIKE '%nosferatu%' OR LOWER(group_name) LIKE '%cloak%' OR LOWER(group_name) LIKE '%probe%' OR LOWER(group_name) LIKE '%tractor%' OR LOWER(group_name) LIKE '%salvager%' OR LOWER(group_name) LIKE '%mining%' OR LOWER(group_name) LIKE '%remote%')"
+		filterClause += " AND LOWER(category) IN ('modules', 'module') AND (LOWER(group_name) LIKE '%turret%' OR LOWER(group_name) LIKE '%launcher%' OR LOWER(group_name) LIKE '%weapon%' OR LOWER(group_name) LIKE '%laser%' OR LOWER(group_name) LIKE '%railgun%' OR LOWER(group_name) LIKE '%blaster%' OR LOWER(group_name) LIKE '%projectile%' OR LOWER(group_name) LIKE '%neut%' OR LOWER(group_name) LIKE '%nosferatu%' OR LOWER(group_name) LIKE '%cloak%' OR LOWER(group_name) LIKE '%probe%' OR LOWER(group_name) LIKE '%tractor%' OR LOWER(group_name) LIKE '%salvager%' OR LOWER(group_name) LIKE '%mining%' OR LOWER(group_name) LIKE '%remote%')"
 	case "mid":
-		filterClause += " AND (LOWER(group_name) LIKE '%shield%' OR LOWER(group_name) LIKE '%propulsion%' OR LOWER(group_name) LIKE '%afterburner%' OR LOWER(group_name) LIKE '%microwarp%' OR LOWER(group_name) LIKE '%capacitor%' OR LOWER(group_name) LIKE '%battery%' OR LOWER(group_name) LIKE '%recharger%' OR LOWER(group_name) LIKE '%webifier%' OR LOWER(group_name) LIKE '%scrambler%' OR LOWER(group_name) LIKE '%disruptor%' OR LOWER(group_name) LIKE '%tracking computer%' OR LOWER(group_name) LIKE '%sensor%' OR LOWER(group_name) LIKE '%ecm%' OR LOWER(group_name) LIKE '%painter%' OR LOWER(group_name) LIKE '%analyzer%' OR LOWER(group_name) LIKE '%cargo scanner%')"
+		filterClause += " AND LOWER(category) IN ('modules', 'module') AND (LOWER(group_name) LIKE '%shield%' OR LOWER(group_name) LIKE '%propulsion%' OR LOWER(group_name) LIKE '%afterburner%' OR LOWER(group_name) LIKE '%microwarp%' OR LOWER(group_name) LIKE '%capacitor%' OR LOWER(group_name) LIKE '%battery%' OR LOWER(group_name) LIKE '%recharger%' OR LOWER(group_name) LIKE '%webifier%' OR LOWER(group_name) LIKE '%scrambler%' OR LOWER(group_name) LIKE '%disruptor%' OR LOWER(group_name) LIKE '%tracking computer%' OR LOWER(group_name) LIKE '%sensor%' OR LOWER(group_name) LIKE '%ecm%' OR LOWER(group_name) LIKE '%painter%' OR LOWER(group_name) LIKE '%analyzer%' OR LOWER(group_name) LIKE '%cargo scanner%')"
 	case "low":
-		filterClause += " AND (LOWER(group_name) LIKE '%armor%' OR LOWER(group_name) LIKE '%damage control%' OR LOWER(group_name) LIKE '%gyrostabilizer%' OR LOWER(group_name) LIKE '%heat sink%' OR LOWER(group_name) LIKE '%magnetic field%' OR LOWER(group_name) LIKE '%ballistic control%' OR LOWER(group_name) LIKE '%drone damage%' OR LOWER(group_name) LIKE '%nanofiber%' OR LOWER(group_name) LIKE '%inertial%' OR LOWER(group_name) LIKE '%overdrive%' OR LOWER(group_name) LIKE '%expanded cargo%' OR LOWER(group_name) LIKE '%co-processor%' OR LOWER(group_name) LIKE '%reactor control%' OR LOWER(group_name) LIKE '%power diagnostic%' OR LOWER(group_name) LIKE '%capacitor power%' OR LOWER(group_name) LIKE '%capacitor flux%' OR LOWER(group_name) LIKE '%tracking enhancer%')"
+		filterClause += " AND LOWER(category) IN ('modules', 'module') AND (LOWER(group_name) LIKE '%armor%' OR LOWER(group_name) LIKE '%damage control%' OR LOWER(group_name) LIKE '%gyrostabilizer%' OR LOWER(group_name) LIKE '%heat sink%' OR LOWER(group_name) LIKE '%magnetic field%' OR LOWER(group_name) LIKE '%ballistic control%' OR LOWER(group_name) LIKE '%drone damage%' OR LOWER(group_name) LIKE '%nanofiber%' OR LOWER(group_name) LIKE '%inertial%' OR LOWER(group_name) LIKE '%overdrive%' OR LOWER(group_name) LIKE '%expanded cargo%' OR LOWER(group_name) LIKE '%co-processor%' OR LOWER(group_name) LIKE '%reactor control%' OR LOWER(group_name) LIKE '%power diagnostic%' OR LOWER(group_name) LIKE '%capacitor power%' OR LOWER(group_name) LIKE '%capacitor flux%' OR LOWER(group_name) LIKE '%tracking enhancer%')"
 	}
 
 	sqlStr := fmt.Sprintf(`

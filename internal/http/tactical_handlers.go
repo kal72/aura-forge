@@ -34,8 +34,12 @@ func (h *Handlers) HandleTacticalShips(w http.ResponseWriter, r *http.Request) {
 // HandleTacticalModules returns local SDE modules/rigs/drones/charges for the active wheel slot.
 func (h *Handlers) HandleTacticalModules(w http.ResponseWriter, r *http.Request) {
 	slot := r.URL.Query().Get("slot")
+	ammoType := strings.TrimSpace(r.URL.Query().Get("ammo_type"))
+	if strings.EqualFold(slot, "charge") && ammoType != "" && ammoType != "all" {
+		slot = "charge:" + strings.ToLower(ammoType)
+	}
 	q := r.URL.Query().Get("q")
-	items := h.svc.SearchTacticalModules(r.Context(), slot, q, 36)
+	items := h.svc.SearchTacticalModules(r.Context(), slot, q, 48)
 	h.writeJSON(w, http.StatusOK, map[string]any{"modules": items})
 }
 

@@ -143,3 +143,62 @@ func TestComputeFitSimulation_EHPAlignCapAndFactionHole(t *testing.T) {
 		t.Errorf("expected TotalFitCostISK=16700000, got %.2f", res.TotalFitCostISK)
 	}
 }
+
+func TestComputeFitSimulation_CapBoosterAndChargeModifiers(t *testing.T) {
+	ship := &ItemSpecDetail{
+		TypeID:   2006,
+		Name:     "Omen",
+		IsShip:   true,
+		Mass:     11_000_000,
+		Slots:    SlotLayout{HighSlots: 5, MidSlots: 3, LowSlots: 5, RigSlots: 3, TurretSlots: 5},
+		Attributes: map[int32]float64{
+			48: 350, 11: 950, 263: 1400, 265: 2000, 9: 1600,
+			482: 1400, 55: 280_000, 37: 250, 70: 0.55,
+		},
+	}
+	laser := &ItemSpecDetail{
+		TypeID: 3512, Name: "Focused Medium Pulse Laser II", GroupName: "Energy Weapon", TechLevel: 2,
+		Attributes: map[int32]float64{50: 30, 30: 110, 6: 12, 73: 4000, 51: 4000, 64: 2.0, 54: 12000, 158: 3000},
+	}
+	scorch := &ItemSpecDetail{
+		TypeID: 12814, Name: "Scorch M", GroupName: "Frequency Crystal", TechLevel: 2,
+		Attributes: map[int32]float64{114: 24, 118: 12, 120: 1.50, 604: 0.80},
+	}
+	capBooster := &ItemSpecDetail{
+		TypeID: 2024, Name: "Medium Capacitor Booster II", GroupName: "Capacitor Booster", TechLevel: 2,
+		Attributes: map[int32]float64{50: 25, 30: 30, 73: 10000},
+	}
+	capCharge := &ItemSpecDetail{
+		TypeID: 11289, Name: "Navy Cap Booster 800", GroupName: "Capacitor Booster Charge",
+		Attributes: map[int32]float64{67: 800},
+	}
+
+	// Without Cap Booster charge vs with Cap Booster 800 loaded
+	fitNoCap := ShipFit{
+		ShipTypeID:   2006,
+		ShipName:     "Omen",
+		SkillProfile: SkillProfileAll5,
+		Modules: []FitModuleSlot{
+			{SlotKind: SlotHigh, SlotIndex: 0, TypeID: 3512, Name: laser.Name, ChargeTypeID: 12814, ChargeName: scorch.Name, State: ModuleActive},
+			{SlotKind: SlotHigh, SlotIndex: 1, TypeID: 3512, Name: laser.Name, ChargeTypeID: 12814, ChargeName: scorch.Name, State: ModuleActive},
+			{SlotKind: SlotHigh, SlotIndex: 2, TypeID: 3512, Name: laser.Name, ChargeTypeID: 12814, ChargeName: scorch.Name, State: ModuleActive},
+		},
+	}
+	fitWithCap := fitNoCap
+	fitWithCap.Modules = append(append([]FitModuleSlot{}, fitNoCap.Modules...), FitModuleSlot{
+		SlotKind: SlotMid, SlotIndex: 0, TypeID: 2024, Name: capBooster.Name, ChargeTypeID: 11289, ChargeName: capCharge.Name, State: ModuleActive,
+	})
+
+	specs := map[int32]*ItemSpecDetail{3512: laser, 12814: scorch, 2024: capBooster, 11289: capCharge}
+	resNoCap := ComputeFitSimulation(fitNoCap, ship, specs, "Jita 4-4")
+	resWithCap := ComputeFitSimulation(fitWithCap, ship, specs, "Jita 4-4")
+
+	// Scorch M applies 1.5x optimal range multiplier (12km * 1.5 = 18km)
+	if math.Abs(resNoCap.Offense.OptimalRangeKM-18.0) > 0.1 {
+		t.Fatalf("expected OptimalRangeKM=18.0 with Scorch M, got %.2f", resNoCap.Offense.OptimalRangeKM)
+	}
+	// Cap Booster 800 (80 GJ/s injection) must noticeably lower net cap drain
+	if resWithCap.Capacitor.ActiveDrainGJs >= resNoCap.Capacitor.ActiveDrainGJs {
+		t.Fatalf("expected Cap Booster to reduce net cap drain: without=%.1f, with=%.1f", resNoCap.Capacitor.ActiveDrainGJs, resWithCap.Capacitor.ActiveDrainGJs)
+	}
+}

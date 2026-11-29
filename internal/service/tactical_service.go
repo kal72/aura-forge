@@ -315,7 +315,13 @@ func (s *CopilotService) SearchTacticalModules(ctx context.Context, slotKind, qu
 			{TypeID: 12779, Name: "Barrage M", GroupName: "Advanced Autocannon Ammo"},
 		},
 	}
-	list := curated[strings.ToLower(strings.TrimSpace(slotKind))]
+	slotBase := strings.ToLower(strings.TrimSpace(slotKind))
+	subFilter := ""
+	if parts := strings.SplitN(slotBase, ":", 2); len(parts) == 2 {
+		slotBase = strings.TrimSpace(parts[0])
+		subFilter = strings.TrimSpace(parts[1])
+	}
+	list := curated[slotBase]
 	if len(list) == 0 {
 		for _, v := range curated {
 			list = append(list, v...)
@@ -326,6 +332,20 @@ func (s *CopilotService) SearchTacticalModules(ctx context.Context, slotKind, qu
 	for _, it := range list {
 		if q != "" && !strings.Contains(strings.ToLower(it.Name), q) && !strings.Contains(strings.ToLower(it.GroupName), q) {
 			continue
+		}
+		if slotBase == "charge" && subFilter != "" {
+			gl := strings.ToLower(it.GroupName)
+			if subFilter == "laser" && !strings.Contains(gl, "crystal") {
+				continue
+			} else if subFilter == "missile" && !strings.Contains(gl, "missile") {
+				continue
+			} else if subFilter == "hybrid" && !strings.Contains(gl, "hybrid") && !strings.Contains(gl, "blaster") && !strings.Contains(gl, "railgun") {
+				continue
+			} else if subFilter == "projectile" && !strings.Contains(gl, "projectile") && !strings.Contains(gl, "autocannon") && !strings.Contains(gl, "artillery") {
+				continue
+			} else if subFilter == "cap" && !strings.Contains(gl, "capacitor booster") {
+				continue
+			}
 		}
 		out = append(out, it)
 	}

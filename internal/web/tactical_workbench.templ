@@ -206,7 +206,7 @@ templ TacticalPage(data *service.TacticalViewData) {
 					<!-- TAB 1: CONTEXT-AWARE MODULE BROWSER -->
 					<div x-show="leftTab === 'modules'" class="flex flex-1 flex-col min-h-0">
 						<!-- Slot Filter Pills (including Ammo tab!) -->
-						<div class="flex flex-wrap gap-1 mb-2.5">
+						<div class="flex flex-wrap gap-1 mb-2">
 							<template x-for="sk in [{k:'high',l:'High'},{k:'mid',l:'Mid'},{k:'low',l:'Low'},{k:'rig',l:'Rig'},{k:'charge',l:'Ammo'},{k:'drone',l:'Drone'}]" :key="sk.k">
 								<button
 									type="button"
@@ -214,6 +214,19 @@ templ TacticalPage(data *service.TacticalViewData) {
 									:class="activeSlotFilter === sk.k ? 'border-amber-400/70 bg-amber-500/20 text-amber-200' : 'border-slate-700/70 bg-slate-900/50 text-slate-300 hover:border-slate-500'"
 									class="rounded-md border px-2 py-1 text-[10.5px] font-mono font-semibold uppercase cursor-pointer transition"
 									x-text="sk.l"
+								></button>
+							</template>
+						</div>
+
+						<!-- Ammo Sub-Type Filter Bar (Visible when Ammo tab is selected) -->
+						<div x-show="activeSlotFilter === 'charge'" class="flex flex-wrap gap-1 mb-2">
+							<template x-for="af in [{k:'all',l:'All'},{k:'laser',l:'Laser'},{k:'missile',l:'Missile'},{k:'hybrid',l:'Hybrid'},{k:'projectile',l:'Projectile'},{k:'cap',l:'Cap Booster'},{k:'script',l:'Script/Paste'}]" :key="af.k">
+								<button
+									type="button"
+									@click="ammoTypeFilter = af.k; fetchModules()"
+									:class="ammoTypeFilter === af.k ? 'border-sky-400/70 bg-sky-500/20 text-sky-200' : 'border-slate-700/60 bg-slate-950/60 text-slate-400 hover:text-slate-200'"
+									class="rounded px-1.5 py-0.5 text-[9.5px] font-mono font-semibold border cursor-pointer transition"
+									x-text="af.l"
 								></button>
 							</template>
 						</div>

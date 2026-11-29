@@ -107,6 +107,7 @@
 			leftTab: 'modules',
 			// Active slot filter for module browser
 			activeSlotFilter: 'high',
+			ammoTypeFilter: 'all',
 			selectedSlot: null, // { kind, index }
 			moduleQuery: '',
 			moduleResults: [],
@@ -309,6 +310,9 @@
 				this.loadingModules = true;
 				try {
 					const params = new URLSearchParams({ slot: this.activeSlotFilter, q: this.moduleQuery });
+					if (this.activeSlotFilter === 'charge' && this.ammoTypeFilter && this.ammoTypeFilter !== 'all') {
+						params.set('ammo_type', this.ammoTypeFilter);
+					}
 					const res = await fetch('/tactical/api/modules?' + params.toString());
 					const data = await res.json();
 					this.moduleResults = data.modules || [];
@@ -417,23 +421,53 @@
 
 			inferItemRack(item) {
 				if (!item) return this.activeSlotFilter || 'high';
-				const low = ((item.name || '') + ' ' + (item.group_name || '')).toLowerCase();
-				if (this.activeSlotFilter === 'charge' || low.includes('crystal') || low.includes('missile') && !low.includes('launcher') || low.includes('charge') && !low.includes('recharger') || low.includes('ammo') || low.includes('scorch') || low.includes('conflagration') || low.includes('multifrequency') || low.includes('antimatter') || low.includes('void ') || low.includes('null ') || low.includes('phased plasma') || low.includes('emp ') || low.includes('fusion ') || low.includes('barrage')) {
+				const nameLow = (item.name || '').toLowerCase();
+				const grpLow = (item.group_name || '').toLowerCase();
+				const catLow = (item.category || '').toLowerCase();
+				const low = nameLow + ' ' + grpLow;
+
+				// 1. Charges / Ammo / Cap Booster Charges / Scripts / Nanite Paste / Probes
+				const isCapBoosterCharge = grpLow.includes('capacitor booster charge') || (nameLow.includes('cap booster') && /\b(25|50|75|100|150|200|400|800|3200)\b/.test(nameLow));
+				if (
+					catLow === 'ammunition' || catLow === 'charge' ||
+					isCapBoosterCharge ||
+					nameLow.includes('nanite repair paste') ||
+					grpLow.includes('script') || nameLow.endsWith(' script') ||
+					(nameLow.includes('scanner probe') && !nameLow.includes('launcher')) ||
+					(this.activeSlotFilter === 'charge' && catLow !== 'modules' && catLow !== 'module') ||
+					low.includes('crystal') ||
+					(low.includes('missile') && !low.includes('launcher')) ||
+					(low.includes('rocket') && !low.includes('launcher')) ||
+					(low.includes('torpedo') && !low.includes('launcher')) ||
+					(low.includes('charge') && !low.includes('recharger') && !low.includes('capacitor booster')) ||
+					low.includes('ammo') || low.includes('scorch') || low.includes('conflagration') ||
+					low.includes('multifrequency') || low.includes('antimatter') || low.includes('void ') ||
+					low.includes('null ') || low.includes('phased plasma') || low.includes('emp ') ||
+					low.includes('fusion ') || low.includes('barrage')
+				) {
 					return 'charge';
 				}
-				if (this.activeSlotFilter === 'drone' || low.includes('drone') && !low.includes('damage') && !low.includes('link') && !low.includes('navigation') && !low.includes('tracking')) {
+				if (catLow === 'drones' || catLow === 'drone' || this.activeSlotFilter === 'drone' || (low.includes('drone') && !low.includes('damage') && !low.includes('link') && !low.includes('navigation') && !low.includes('tracking'))) {
 					return 'drone';
 				}
-				if (low.includes('rig') || low.includes('field extender') || low.includes('nano pump') || low.includes('capacitor control circuit') || low.includes('trimark')) {
+				if (grpLow.includes('rig') || low.includes('field extender') || low.includes('nano pump') || low.includes('capacitor control circuit') || low.includes('trimark')) {
 					return 'rig';
 				}
 				if (low.includes('launcher') || low.includes('laser') || low.includes('blaster') || low.includes('railgun') || low.includes('autocannon') || low.includes('artillery') || low.includes('turret') || low.includes('cloak') || low.includes('neutralizer') || low.includes('nosferatu') || low.includes('salvager') || low.includes('tractor') || low.includes('mining') || low.includes('probe')) {
 					return 'high';
 				}
-				if (low.includes('shield') && !low.includes('rig') && !low.includes('field extender') || low.includes('afterburner') || low.includes('microwarpdrive') || low.includes('cap recharger') || low.includes('cap battery') || low.includes('webifier') || low.includes('scrambler') || low.includes('disruptor') || low.includes('tracking computer') || low.includes('sensor booster') || low.includes('target painter') || low.includes('ecm')) {
+				if (
+					(low.includes('shield') && !grpLow.includes('rig') && !low.includes('field extender')) ||
+					low.includes('capacitor booster') || low.includes('cap booster') ||
+					low.includes('afterburner') || low.includes('microwarpdrive') ||
+					low.includes('cap recharger') || low.includes('cap battery') ||
+					low.includes('webifier') || low.includes('scrambler') || low.includes('disruptor') ||
+					low.includes('tracking computer') || low.includes('omnidirectional tracking') ||
+					low.includes('sensor booster') || low.includes('target painter') || low.includes('ecm')
+				) {
 					return 'mid';
 				}
-				if (low.includes('armor') && !low.includes('rig') && !low.includes('nano pump') || low.includes('damage control') || low.includes('heat sink') || low.includes('ballistic control') || low.includes('gyrostabilizer') || low.includes('magnetic field') || low.includes('drone damage') || low.includes('inertial') || low.includes('nanofiber') || low.includes('overdrive') || low.includes('expanded cargo') || low.includes('co-processor') || low.includes('reactor control') || low.includes('capacitor flux') || low.includes('capacitor power') || low.includes('membrane') || low.includes('plate')) {
+				if ((low.includes('armor') && !grpLow.includes('rig') && !low.includes('nano pump')) || low.includes('damage control') || low.includes('heat sink') || low.includes('ballistic control') || low.includes('gyrostabilizer') || low.includes('magnetic field') || low.includes('drone damage') || low.includes('inertial') || low.includes('nanofiber') || low.includes('overdrive') || low.includes('expanded cargo') || low.includes('co-processor') || low.includes('reactor control') || low.includes('capacitor flux') || low.includes('capacitor power') || low.includes('membrane') || low.includes('plate')) {
 					return 'low';
 				}
 				return this.activeSlotFilter || 'high';
@@ -441,6 +475,11 @@
 
 			weaponFamily(name) {
 				const low = (name || '').toLowerCase();
+				if (low.includes('probe launcher')) return 'probe';
+				if (low.includes('capacitor booster') || low.includes('ancillary shield booster')) return 'cap_booster';
+				if (low.includes('ancillary armor repairer')) return 'ancillary_armor';
+				if (low.includes('tracking computer') || low.includes('omnidirectional tracking')) return 'script_tracking';
+				if (low.includes('sensor booster')) return 'script_sensor';
 				if (low.includes('laser') || low.includes('pulse') || low.includes('beam')) return 'laser';
 				if (low.includes('launcher')) return 'missile';
 				if (low.includes('blaster') || low.includes('railgun')) return 'hybrid';
@@ -449,19 +488,60 @@
 			},
 
 			chargeFamily(charge) {
-				const low = ((charge && charge.name) || '' + ' ' + ((charge && charge.group_name) || '')).toLowerCase();
+				const nameLow = ((charge && charge.name) || '').toLowerCase();
+				const grpLow = ((charge && charge.group_name) || '').toLowerCase();
+				const low = nameLow + ' ' + grpLow;
+				if (grpLow.includes('capacitor booster charge') || (nameLow.includes('cap booster') && /\d/.test(nameLow))) return 'cap_booster';
+				if (nameLow.includes('nanite repair paste')) return 'ancillary_armor';
+				if (nameLow.includes('tracking speed script') || nameLow.includes('optimal range script')) return 'script_tracking';
+				if (nameLow.includes('scan resolution script') || nameLow.includes('targeting range script') || nameLow.includes('eccm script')) return 'script_sensor';
+				if (nameLow.includes('scanner probe')) return 'probe';
 				if (low.includes('crystal') || low.includes('multifrequency') || low.includes('scorch') || low.includes('conflagration') || low.includes('radio') || low.includes('microwave') || low.includes('ultraviolet') || low.includes('x-ray') || low.includes('gamma') || low.includes('standard')) return 'laser';
 				if (low.includes('missile') || low.includes('rocket') || low.includes('torpedo')) return 'missile';
-				if (low.includes('hybrid') || low.includes('antimatter') || low.includes('void') || low.includes('null') || low.includes('iron') || low.includes('thorium') || low.includes('uranium') || low.includes('plutonium') || low.includes('spike') || low.includes('javelin')) return 'hybrid';
-				if (low.includes('projectile') || low.includes('emp') || low.includes('phased plasma') || low.includes('fusion') || low.includes('barrage') || low.includes('hail') || low.includes('tremor') || low.includes('quake') || low.includes('titanium') || low.includes('depleted uranium')) return 'projectile';
+				if (low.includes('hybrid') || low.includes('blaster') || low.includes('railgun') || low.includes('antimatter') || low.includes('void') || low.includes('null') || low.includes('iron') || low.includes('thorium') || low.includes('uranium') || low.includes('plutonium') || low.includes('spike') || low.includes('javelin')) return 'hybrid';
+				if (low.includes('projectile') || low.includes('autocannon') || low.includes('artillery') || low.includes('emp') || low.includes('phased plasma') || low.includes('fusion') || low.includes('barrage') || low.includes('hail') || low.includes('tremor') || low.includes('quake') || low.includes('titanium') || low.includes('depleted uranium')) return 'projectile';
+				return '';
+			},
+
+			turretSizeFromText(text) {
+				const low = ' ' + (text || '').toLowerCase() + ' ';
+				if (/\bxl\b/.test(low) || low.includes('capital ')) return 'xl';
+				if (/\bs\b/.test(low) || low.includes(' small ') || low.includes(' light ') || /\b(75mm|125mm|150mm|200mm autocannon|250mm light|280mm|gatling|dual light)\b/.test(low)) return 's';
+				if (/\bm\b/.test(low) || low.includes(' medium ') || /\b(220mm|425mm autocannon|650mm|720mm|heavy pulse|heavy beam|heavy electron|heavy ion|heavy neutron|200mm railgun|250mm railgun|dual 150mm|dual 180mm)\b/.test(low)) return 'm';
+				if (/\bl\b/.test(low) || low.includes(' large ') || /\b(350mm|425mm railgun|800mm|1200mm|1400mm|mega |tachyon |ion blaster cannon|neutron blaster cannon|electron blaster cannon)\b/.test(low)) return 'l';
+				return '';
+			},
+
+			missileSubtypeFromText(text) {
+				const low = (text || '').toLowerCase();
+				if (low.includes('heavy assault')) return 'ham';
+				if (low.includes('rapid light') || low.includes('light missile')) return 'light';
+				if (low.includes('rocket')) return 'rocket';
+				if (low.includes('rapid heavy') || low.includes('heavy missile')) return 'heavy';
+				if (low.includes('cruise')) return 'cruise';
+				if (low.includes('torpedo')) return 'torpedo';
 				return '';
 			},
 
 			isChargeCompatibleWithModule(charge, mod) {
-				if (!charge || !mod || mod.slot_kind !== 'high') return false;
+				if (!charge || !mod) return false;
 				const wf = this.weaponFamily(mod.name);
 				const cf = this.chargeFamily(charge);
-				return wf !== '' && wf === cf;
+				if (wf === '' || wf !== cf) return false;
+
+				// Enforce turret size matching (S/M/L/XL) when both sides specify size
+				if (wf === 'laser' || wf === 'hybrid' || wf === 'projectile') {
+					const ms = this.turretSizeFromText(mod.name);
+					const cs = this.turretSizeFromText(charge.name);
+					if (ms && cs && ms !== cs) return false;
+				}
+				// Enforce missile class matching (Rocket / Light / Heavy / HAM / Cruise / Torpedo)
+				if (wf === 'missile') {
+					const mm = this.missileSubtypeFromText(mod.name);
+					const cm = this.missileSubtypeFromText(charge.name);
+					if (mm && cm && mm !== cm) return false;
+				}
+				return true;
 			},
 
 			canDropItemOnSlot(item, slot) {
@@ -750,11 +830,11 @@
 				if (!item || !item.type_id) return;
 				const inferredRack = this.inferItemRack(item);
 
-				// Ammo / Charge loading from the Ammo tab
+				// Ammo / Charge loading from the Ammo tab (supports High weapons, Mid Cap/Ancillary Boosters/EWAR scripts, Low Ancillary Armor Repairer)
 				if (inferredRack === 'charge' || targetKind === 'charge') {
 					let loaded = 0;
-					if (typeof targetIndex === 'number' && targetKind === 'high') {
-						const targetMod = this.getModuleAt('high', targetIndex);
+					if (typeof targetIndex === 'number' && targetKind && targetKind !== 'charge') {
+						const targetMod = this.getModuleAt(targetKind, targetIndex);
 						if (!targetMod || !this.isChargeCompatibleWithModule(item, targetMod)) {
 							this.notify(item.name + ' is not compatible with ' + (targetMod ? targetMod.name : 'that slot'));
 							return;
@@ -772,11 +852,11 @@
 						}
 					}
 					if (loaded === 0) {
-						this.notify('No compatible fitted weapons found for ' + item.name);
+						this.notify('No compatible fitted module found for ' + item.name);
 						return;
 					}
 					this.runSimulate();
-					this.notify('Loaded ' + item.name + ' into ' + loaded + ' compatible weapon' + (loaded > 1 ? 's' : ''));
+					this.notify('Loaded ' + item.name + ' into ' + loaded + ' compatible module' + (loaded > 1 ? 's' : ''));
 					return;
 				}
 

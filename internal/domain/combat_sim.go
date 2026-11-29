@@ -386,6 +386,7 @@ func ComputeFitSimulationWithSkills(
 		cpuUsed, pgUsed, calibUsed float64
 		turretsUsed, launchersUsed int
 		activeCapDrain             float64
+		capInjectionGJs            float64
 		shieldBoostHPs             float64
 		armorRepHPs                float64
 		turretDPS, missileDPS      float64
@@ -425,11 +426,40 @@ func ComputeFitSimulationWithSkills(
 			heatMult = 1.15
 		}
 
-		// Capacitor drain for active modules
-		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[6] > 0 && ma[73] > 0 {
+		lowerName := strings.ToLower(spec.Name)
+		var loadedCharge *ItemSpecDetail
+		if mod.ChargeTypeID > 0 {
+			loadedCharge = itemSpecs[mod.ChargeTypeID]
+		}
+
+		// Capacitor Booster injection (attr 67 capacitorBonus on loaded Cap Booster charge)
+		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && strings.Contains(lowerName, "capacitor booster") {
+			cycleSec := ma[73] / 1000.0
+			if cycleSec <= 0 {
+				cycleSec = 12.0
+			}
+			capGain := 0.0
+			if loadedCharge != nil {
+				capGain = loadedCharge.Attributes[67]
+			}
+			if capGain <= 0 && mod.ChargeName != "" {
+				capGain = parseCapBoosterChargeGJ(mod.ChargeName)
+			}
+			if capGain > 0 {
+				capInjectionGJs += capGain / cycleSec
+			}
+		}
+
+		// Capacitor drain for active modules (Ancillary Shield Booster with loaded Cap Booster charges drains 0 cap)
+		isAncillaryShieldWithCharge := strings.Contains(lowerName, "ancillary shield booster") && mod.ChargeTypeID > 0
+		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[6] > 0 && ma[73] > 0 && !isAncillaryShieldWithCharge {
 			cycleSec := ma[73] / 1000.0
 			if cycleSec > 0 {
-				activeCapDrain += ma[6] / cycleSec
+				capNeedMult := 1.0
+				if loadedCharge != nil && loadedCharge.Attributes[604] > 0 {
+					capNeedMult = loadedCharge.Attributes[604]
+				}
+				activeCapDrain += (ma[6] * capNeedMult) / cycleSec
 			}
 		}
 
@@ -473,7 +503,6 @@ func ComputeFitSimulationWithSkills(
 		}
 
 		// Damage Control special check (unpenalized hull/shield/armor resist boost)
-		lowerName := strings.ToLower(spec.Name)
 		if strings.Contains(lowerName, "damage control") && !dcApplied {
 			dcApplied = true
 			// Standard Damage Control II values if specific attrs absent
@@ -560,7 +589,12 @@ func ComputeFitSimulationWithSkills(
 		}
 		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[84] > 0 && ma[73] > 0 {
 			cycleSec := ma[73] / 1000.0
-			armorRepHPs += (ma[84] * heatMult) / cycleSec
+			repAmount := ma[84]
+			// Ancillary Armor Repairer loaded with Nanite Repair Paste heals 3x per cycle
+			if strings.Contains(lowerName, "ancillary armor repairer") && mod.ChargeTypeID > 0 {
+				repAmount *= 3.0
+			}
+			armorRepHPs += (repAmount * heatMult) / cycleSec
 		}
 
 		// Damage Amplifiers (Gyrostabilizer, Heat Sink, MagStab, Ballistic Control System)
@@ -643,6 +677,14 @@ func ComputeFitSimulationWithSkills(
 				turretDPS += volley / cycleSec
 				optKM := ma[54] / 1000.0
 				fallKM := ma[158] / 1000.0
+				if loadedCharge != nil {
+					if loadedCharge.Attributes[120] > 0 {
+						optKM *= loadedCharge.Attributes[120]
+					}
+					if loadedCharge.Attributes[517] > 0 {
+						fallKM *= loadedCharge.Attributes[517]
+					}
+				}
 				if optKM > bestOptimalKM {
 					bestOptimalKM = optKM
 				}
@@ -815,13 +857,14 @@ func ComputeFitSimulationWithSkills(
 	passiveShieldHPs := (2.5 * shieldHP) / shieldRechargeSec
 	sustainedTankEHPs := (passiveShieldHPs+shieldBoostHPs)*shieldEffMult + armorRepHPs*armorEffMult
 
-	// Capacitor stability calculation (EVE Peak Recharge = 2.5 * Capacity / RechargeTime)
+	// Capacitor stability calculation (EVE Peak Recharge = 2.5 * Capacity / RechargeTime, minus Capacitor Booster injection)
 	capRechargeSec := capRechargeMs / 1000.0
 	peakRecharge := 0.0
 	if capRechargeSec > 0 {
 		peakRecharge = (2.5 * capCapacity) / capRechargeSec
 	}
-	capStats := computeCapacitorStats(capCapacity, capRechargeSec, peakRecharge, activeCapDrain)
+	netCapDrain := math.Max(0, activeCapDrain-capInjectionGJs)
+	capStats := computeCapacitorStats(capCapacity, capRechargeSec, peakRecharge, netCapDrain)
 
 	// Align Time = -ln(0.25) * Inertia * (Mass / 1,000,000)
 	alignSec := -math.Log(0.25) * inertia * (mass / 1_000_000.0)
@@ -1110,6 +1153,29 @@ func computeCapacitorStats(capGJ, rechargeSec, peakRecharge, drainGJs float64) C
 	rem := int(secs) % 60
 	st.FormattedTime = fmt.Sprintf("%02d:%02d", mins, rem)
 	return st
+}
+
+func parseCapBoosterChargeGJ(name string) float64 {
+	low := strings.ToLower(name)
+	for _, entry := range []struct {
+		key string
+		gj  float64
+	}{
+		{"3200", 3200},
+		{"800", 800},
+		{"400", 400},
+		{"200", 200},
+		{"150", 150},
+		{"100", 100},
+		{"75", 75},
+		{"50", 50},
+		{"25", 25},
+	} {
+		if strings.Contains(low, entry.key) {
+			return entry.gj
+		}
+	}
+	return 0
 }
 
 func buildResourceGauge(used, total float64) ResourceGauge {
