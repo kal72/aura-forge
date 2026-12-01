@@ -202,3 +202,53 @@ func TestComputeFitSimulation_CapBoosterAndChargeModifiers(t *testing.T) {
 		t.Fatalf("expected Cap Booster to reduce net cap drain: without=%.1f, with=%.1f", resNoCap.Capacitor.ActiveDrainGJs, resWithCap.Capacitor.ActiveDrainGJs)
 	}
 }
+
+func TestCCPStandard_CapTimeToEmptyAndPropulsionAndAmpScoping(t *testing.T) {
+	// 1) Unstable capacitor must follow the recharge curve: heavier drain empties strictly faster.
+	slow := simulateCapTimeToEmpty(1000, 300, 12)
+	fast := simulateCapTimeToEmpty(1000, 300, 30)
+	if !(fast < slow) || fast <= 0 {
+		t.Fatalf("expected heavier drain to empty sooner: slow=%.1fs fast=%.1fs", slow, fast)
+	}
+
+	ship := &ItemSpecDetail{
+		TypeID: 1, Name: "Test Cruiser", IsShip: true, Mass: 10_000_000,
+		Slots:      SlotLayout{HighSlots: 4, MidSlots: 3, LowSlots: 3, TurretSlots: 4},
+		Attributes: map[int32]float64{48: 400, 11: 1000, 263: 1000, 265: 1000, 9: 1000, 482: 1000, 55: 300000, 37: 200, 70: 0.5},
+	}
+	ab := &ItemSpecDetail{TypeID: 10, Name: "10MN Afterburner II", Attributes: map[int32]float64{20: 135, 567: 10_000_000, 50: 1, 30: 1}}
+	heatSink := &ItemSpecDetail{TypeID: 11, Name: "Heat Sink II", Attributes: map[int32]float64{64: 1.15, 204: 0.9, 50: 1, 30: 1}}
+	bcs := &ItemSpecDetail{TypeID: 12, Name: "Ballistic Control System II", Attributes: map[int32]float64{213: 1.1, 204: 0.9, 50: 1, 30: 1}}
+	laser := &ItemSpecDetail{TypeID: 13, Name: "Medium Pulse Laser II", GroupName: "Energy Weapon",
+		Attributes: map[int32]float64{64: 2.0, 51: 4000, 54: 10000, 158: 5000, 50: 1, 30: 1}}
+	specs := map[int32]*ItemSpecDetail{10: ab, 11: heatSink, 12: bcs, 13: laser}
+
+	base := ShipFit{ShipTypeID: 1, ShipName: "Test Cruiser", SkillProfile: SkillProfileAll0, Modules: []FitModuleSlot{
+		{SlotKind: SlotHigh, SlotIndex: 0, TypeID: 13, Name: laser.Name, State: ModuleActive},
+	}}
+	withBCS := base
+	withBCS.Modules = append(append([]FitModuleSlot{}, base.Modules...), FitModuleSlot{SlotKind: SlotLow, SlotIndex: 0, TypeID: 12, Name: bcs.Name, State: ModuleActive})
+	withHS := base
+	withHS.Modules = append(append([]FitModuleSlot{}, base.Modules...), FitModuleSlot{SlotKind: SlotLow, SlotIndex: 0, TypeID: 11, Name: heatSink.Name, State: ModuleActive})
+
+	r0 := ComputeFitSimulation(base, ship, specs, "Jita")
+	rB := ComputeFitSimulation(withBCS, ship, specs, "Jita")
+	rH := ComputeFitSimulation(withHS, ship, specs, "Jita")
+
+	// 2) Ballistic Control System must NOT boost turrets; Heat Sink MUST.
+	if rB.Offense.TurretDPS != r0.Offense.TurretDPS {
+		t.Fatalf("BCS must not affect turret DPS: base=%.2f bcs=%.2f", r0.Offense.TurretDPS, rB.Offense.TurretDPS)
+	}
+	if rH.Offense.TurretDPS <= r0.Offense.TurretDPS {
+		t.Fatalf("Heat Sink must boost turret DPS: base=%.2f hs=%.2f", r0.Offense.TurretDPS, rH.Offense.TurretDPS)
+	}
+
+	// 3) Afterburner bonus scales with thrust/mass: 135% x (10MN / 10,000,000kg) = +135%.
+	fAB := base
+	fAB.Modules = append(append([]FitModuleSlot{}, base.Modules...), FitModuleSlot{SlotKind: SlotMid, SlotIndex: 0, TypeID: 10, Name: ab.Name, State: ModuleActive})
+	rA := ComputeFitSimulation(fAB, ship, specs, "Jita")
+	want := 200.0 * (1.0 + 1.35)
+	if math.Abs(rA.Navigation.MaxVelocityMS-want) > 2 {
+		t.Fatalf("expected AB velocity ~%.0f m/s, got %.0f", want, rA.Navigation.MaxVelocityMS)
+	}
+}

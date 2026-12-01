@@ -323,11 +323,11 @@ func ComputeFitSimulationWithSkills(
 		baseCalib = 400
 	}
 
-	shieldHP := attrs[263] * (1.0 + 0.05*skillLevel)
-	armorHP := attrs[265] * (1.0 + 0.05*skillLevel)
-	structHP := attrs[9] * (1.0 + 0.05*skillLevel)
+	shieldHP := attrs[263]
+	armorHP := attrs[265]
+	structHP := attrs[9] * (1.0 + 0.05*skillLevel) // Mechanics +5%/lvl
 	if structHP <= 0 {
-		structHP = 500
+		structHP = 500 * (1.0 + 0.05*skillLevel)
 	}
 
 	capCapacity := attrs[482] * (1.0 + 0.05*skillLevel)
@@ -370,16 +370,33 @@ func ComputeFitSimulationWithSkills(
 		1.0 - shipSpec.ArmorResists.Kinetic/100.0,
 		1.0 - shipSpec.ArmorResists.Explosive/100.0,
 	}
-	structRes := [4]float64{0.67, 0.67, 0.67, 0.67} // Standard 33% hull resistance in EVE
+	// Hull (structure) base resonance is data-driven from the ship's own Dogma attributes
+	// (attr 113 EM, 110 Thermal, 109 Kinetic, 111 Explosive); absent attribute = 0% resist (resonance 1.0).
+	hullRes := func(id int32) float64 {
+		if v := attrs[id]; v > 0 && v <= 1.0 {
+			return v
+		}
+		return 1.0
+	}
+	structRes := [4]float64{hullRes(113), hullRes(110), hullRes(109), hullRes(111)}
 
 	// Accumulators for stacking-penalized bonuses
 	var (
 		shieldResistMods [4][]float64 // negative percentages like -30 -> 0.70 resonance multiplier
 		armorResistMods  [4][]float64
-		damageMods       []float64 // percentage bonus e.g. 0.10
-		rofMods          []float64 // percentage bonus e.g. 0.10
+		turretDmgMods    []float64 // Gyrostabilizer / Heat Sink / Magnetic Field Stabilizer (turrets only)
+		turretRofMods    []float64
+		missileDmgMods   []float64 // Ballistic Control System / Warhead Rigs (missiles only)
+		missileRofMods   []float64
+		droneDmgMods     []float64 // Drone Damage Amplifier (drones only)
 		speedMods        []float64
 		inertiaMods      []float64
+		shieldFlatHP     float64 // Shield Extenders
+		armorFlatHP      float64 // Armor Plates
+		shieldPctMods    []float64
+		armorPctMods     []float64
+		propulsion       []struct{ speedFactor, thrust, heat float64 }
+		missileRangeKM   float64
 	)
 
 	var (
@@ -391,6 +408,7 @@ func ComputeFitSimulationWithSkills(
 		armorRepHPs                float64
 		turretDPS, missileDPS      float64
 		alphaVolley                float64
+		alphaTurret, alphaMissile  float64
 		bestOptimalKM              float64
 		bestFalloffKM              float64
 		dmgEM, dmgTh, dmgKi, dmgEx float64
@@ -463,19 +481,19 @@ func ComputeFitSimulationWithSkills(
 			}
 		}
 
-		// Flat HP bonuses (Shield Extenders attr 72, Armor Plates attr 1159)
+		// Flat HP bonuses (Shield Extenders attr 72, Armor Plates attr 1159) — added BEFORE skill/rig multipliers
 		if ma[72] > 0 {
-			shieldHP += ma[72]
+			shieldFlatHP += ma[72]
 		}
 		if ma[1159] > 0 {
-			armorHP += ma[1159]
+			armorFlatHP += ma[1159]
 		}
-		// Percentage HP bonuses (e.g. Shield/Armor Rigs)
+		// Percentage HP bonuses (Shield/Armor Rigs) — stacking penalized, applied after the loop
 		if ma[150] > 0 {
-			shieldHP *= (1.0 + ma[150]/100.0)
+			shieldPctMods = append(shieldPctMods, ma[150]/100.0)
 		}
 		if ma[335] > 0 {
-			armorHP *= (1.0 + ma[335]/100.0)
+			armorPctMods = append(armorPctMods, ma[335]/100.0)
 		}
 		// CPU / Powergrid output mods (Co-Processor attr 202, Reactor Control Unit attr 145)
 		if ma[202] > 0 {
@@ -493,9 +511,10 @@ func ComputeFitSimulationWithSkills(
 			mass += ma[796]
 		}
 
-		// Propulsion (Afterburner / Microwarpdrive: attr 20 speedFactor, attr 567 thrust)
+		// Propulsion (Afterburner / Microwarpdrive): official bonus = speedFactor% x thrust / total ship mass
+		// (resolved after the loop once final hull mass is known)
 		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[20] > 0 {
-			speedMods = append(speedMods, (ma[20]/100.0)*heatMult)
+			propulsion = append(propulsion, struct{ speedFactor, thrust, heat float64 }{ma[20], ma[567], heatMult})
 		}
 		// Agility mods (Inertial Stabilizers / Nanofiber: attr 169 agilityMultiplier negative %)
 		if ma[169] < 0 {
@@ -505,10 +524,10 @@ func ComputeFitSimulationWithSkills(
 		// Damage Control special check (unpenalized hull/shield/armor resist boost)
 		if strings.Contains(lowerName, "damage control") && !dcApplied {
 			dcApplied = true
-			// Standard Damage Control II values if specific attrs absent
+			// Official Damage Control II values: Shield +15%, Armor +15%, Hull +60% (data-driven when attrs exist)
 			sB := math.Abs(ma[984])
 			if sB == 0 {
-				sB = 12.5
+				sB = 15.0
 			}
 			aB := math.Abs(ma[985])
 			if aB == 0 {
@@ -516,7 +535,7 @@ func ComputeFitSimulationWithSkills(
 			}
 			hB := math.Abs(ma[986])
 			if hB == 0 {
-				hB = 40.0
+				hB = 60.0
 			}
 			for i := 0; i < 4; i++ {
 				shieldRes[i] *= (1.0 - sB/100.0)
@@ -597,15 +616,33 @@ func ComputeFitSimulationWithSkills(
 			armorRepHPs += (repAmount * heatMult) / cycleSec
 		}
 
-		// Damage Amplifiers (Gyrostabilizer, Heat Sink, MagStab, Ballistic Control System)
-		if ma[64] > 1.0 && mod.SlotKind == SlotLow {
-			damageMods = append(damageMods, ma[64]-1.0)
-		}
-		if ma[213] > 1.0 && mod.SlotKind == SlotLow {
-			damageMods = append(damageMods, ma[213]-1.0)
-		}
-		if ma[204] > 0 && ma[204] < 1.0 && mod.SlotKind == SlotLow {
-			rofMods = append(rofMods, 1.0-ma[204])
+		// Damage Amplifiers are weapon-type specific in EVE and each group has its OWN stacking penalty chain:
+		//   Gyrostabilizer / Heat Sink / Magnetic Field Stabilizer -> turrets only
+		//   Ballistic Control System                               -> missiles only
+		//   Drone Damage Amplifier                                 -> drones only
+		if mod.SlotKind == SlotLow {
+			isBCS := strings.Contains(lowerName, "ballistic control")
+			isDDA := strings.Contains(lowerName, "drone damage")
+			if ma[64] > 1.0 {
+				switch {
+				case isDDA:
+					droneDmgMods = append(droneDmgMods, ma[64]-1.0)
+				case isBCS:
+					missileDmgMods = append(missileDmgMods, ma[64]-1.0)
+				default:
+					turretDmgMods = append(turretDmgMods, ma[64]-1.0)
+				}
+			}
+			if ma[213] > 1.0 {
+				missileDmgMods = append(missileDmgMods, ma[213]-1.0)
+			}
+			if ma[204] > 0 && ma[204] < 1.0 {
+				if isBCS {
+					missileRofMods = append(missileRofMods, 1.0/ma[204]-1.0)
+				} else {
+					turretRofMods = append(turretRofMods, 1.0/ma[204]-1.0)
+				}
+			}
 		}
 
 		// High-slot weapons (Turrets vs Launchers)
@@ -640,11 +677,21 @@ func ComputeFitSimulationWithSkills(
 					dmgKi += (baseVolley * 0.65) / cycleSec
 					dmgTh += (baseVolley * 0.35) / cycleSec
 				}
-				volley := baseVolley * (1.0 + 0.05*skillLevel) * heatMult
+				// Warhead Upgrades: +2% missile damage per level
+				volley := baseVolley * (1.0 + 0.02*skillLevel) * heatMult
 				alphaVolley += volley
 				missileDPS += volley / cycleSec
-				if bestOptimalKM < 28 {
-					bestOptimalKM = 28
+				alphaMissile += volley
+				// Missile range = charge max velocity x flight time (official Dogma attrs 37 / 281), x launcher range bonuses
+				rangeKM := 28.0
+				if loadedCharge != nil && loadedCharge.Attributes[37] > 0 && loadedCharge.Attributes[281] > 0 {
+					rangeKM = (loadedCharge.Attributes[37] * (loadedCharge.Attributes[281] / 1000.0)) / 1000.0
+				}
+				if rangeKM > missileRangeKM {
+					missileRangeKM = rangeKM
+				}
+				if bestOptimalKM < rangeKM {
+					bestOptimalKM = rangeKM
 				}
 			} else if isTurret {
 				turretsUsed++
@@ -672,9 +719,11 @@ func ComputeFitSimulationWithSkills(
 					dmgTh += (baseCharge * dmgMult * 0.55) / cycleSec
 					dmgKi += (baseCharge * dmgMult * 0.45) / cycleSec
 				}
-				volley := baseCharge * dmgMult * (1.0 + 0.05*skillLevel) * heatMult
+				// Surgical Strike: +3% turret damage per level
+				volley := baseCharge * dmgMult * (1.0 + 0.03*skillLevel) * heatMult
 				alphaVolley += volley
 				turretDPS += volley / cycleSec
+				alphaTurret += volley
 				optKM := ma[54] / 1000.0
 				fallKM := ma[158] / 1000.0
 				if loadedCharge != nil {
@@ -723,6 +772,20 @@ func ComputeFitSimulationWithSkills(
 	totalCPU := baseCPU * (1.0 + cpuBonusPct/100.0)
 	totalPG := basePG * (1.0 + pgBonusPct/100.0)
 
+	// Shield / Armor hit points (official order): (base + flat extenders/plates) x rig % (stacking penalized) x skill
+	// Shield Management +5%/lvl, Hull Upgrades +5%/lvl (armor)
+	shieldHP = (shieldHP + shieldFlatHP) * applyStackedMultipliers(shieldPctMods) * (1.0 + 0.05*skillLevel)
+	armorHP = (armorHP + armorFlatHP) * applyStackedMultipliers(armorPctMods) * (1.0 + 0.05*skillLevel)
+
+	// Propulsion: velocity multiplier = 1 + speedFactor% x thrust / final ship mass
+	for _, p := range propulsion {
+		bonus := p.speedFactor / 100.0
+		if p.thrust > 0 && mass > 0 {
+			bonus *= p.thrust / mass
+		}
+		speedMods = append(speedMods, bonus*p.heat)
+	}
+
 	// Apply official EVE Stacking Penalty to resistances
 	for i := 0; i < 4; i++ {
 		shieldRes[i] = applyStackedResistances(shieldRes[i], shieldResistMods[i])
@@ -757,15 +820,19 @@ func ComputeFitSimulationWithSkills(
 		maxVelocity *= 1.50
 	}
 
-	// Apply Stacking Penalty to weapon damage & ROF mods
-	dmgAmp := applyStackedMultipliers(damageMods)
-	rofAmp := applyStackedMultipliers(rofMods)
+	// Apply stacking penalties per weapon-type chain + official Gunnery / Missile skill ROF bonuses
+	// Rapid Fire: -4% turret cycle time per level; Rapid Launch: -3% missile cycle time per level
+	turretDmgAmp := applyStackedMultipliers(turretDmgMods)
+	missileDmgAmp := applyStackedMultipliers(missileDmgMods)
+	turretRofAmp := applyStackedMultipliers(turretRofMods) / math.Max(0.2, 1.0-0.04*skillLevel)
+	missileRofAmp := applyStackedMultipliers(missileRofMods) / math.Max(0.2, 1.0-0.03*skillLevel)
 	if hasImplant("dmg_3") {
-		dmgAmp *= 1.03
+		turretDmgAmp *= 1.03
+		missileDmgAmp *= 1.03
 	}
-	turretDPS *= dmgAmp * rofAmp
-	missileDPS *= dmgAmp * rofAmp
-	alphaVolley *= dmgAmp
+	turretDPS *= turretDmgAmp * turretRofAmp
+	missileDPS *= missileDmgAmp * missileRofAmp
+	alphaVolley = alphaTurret*turretDmgAmp + alphaMissile*missileDmgAmp
 
 	// Apply Stacking Penalty to speed & inertia
 	maxVelocity *= applyStackedMultipliers(speedMods)
@@ -786,6 +853,7 @@ func ComputeFitSimulationWithSkills(
 		unitVol := 5.0
 		unitBW := 5.0
 		unitDPS := 16.0
+		var droneEMShare, droneExShare, droneKiShare, droneThShare float64
 		if sp != nil {
 			if sp.LiveSellPrice > 0 {
 				modulesCostISK += sp.LiveSellPrice * float64(d.Quantity)
@@ -804,6 +872,11 @@ func ComputeFitSimulationWithSkills(
 			cyc := sp.Attributes[51] / 1000.0
 			if dmgSum > 0 && cyc > 0 {
 				unitDPS = (dmgSum * dmgMult) / cyc
+				// Official drone damage type split from the drone's own Dogma attributes
+				droneEMShare = sp.Attributes[114] / dmgSum
+				droneExShare = sp.Attributes[116] / dmgSum
+				droneKiShare = sp.Attributes[117] / dmgSum
+				droneThShare = sp.Attributes[118] / dmgSum
 			} else if unitBW >= 25 {
 				unitDPS = 52.0
 			} else if unitBW >= 10 {
@@ -824,10 +897,18 @@ func ComputeFitSimulationWithSkills(
 			}
 			if activeCount > 0 {
 				droneBWUsed += unitBW * float64(activeCount)
-				dTotal := unitDPS * float64(activeCount) * (1.0 + 0.05*skillLevel)
+				// Drone Interfacing: +10% drone damage per level; Drone Damage Amplifiers (own stacking chain)
+				dTotal := unitDPS * float64(activeCount) * (1.0 + 0.10*skillLevel) * applyStackedMultipliers(droneDmgMods)
 				droneDPS += dTotal
-				dmgTh += dTotal * 0.60
-				dmgKi += dTotal * 0.40
+				if droneEMShare+droneExShare+droneKiShare+droneThShare > 0 {
+					dmgEM += dTotal * droneEMShare
+					dmgEx += dTotal * droneExShare
+					dmgKi += dTotal * droneKiShare
+					dmgTh += dTotal * droneThShare
+				} else {
+					dmgTh += dTotal * 0.50
+					dmgKi += dTotal * 0.50
+				}
 			}
 		}
 	}
@@ -1141,18 +1222,35 @@ func computeCapacitorStats(capGJ, rechargeSec, peakRecharge, drainGJs float64) C
 		return st
 	}
 
-	// Unstable: approximate time until cap empty
-	netDrain := drainGJs - (peakRecharge * 0.72)
-	if netDrain <= 0.1 {
-		netDrain = 0.1
-	}
-	secs := capGJ / netDrain
+	// Unstable: simulate the real EVE recharge curve dC/dt = (10*Cmax/T)*(sqrt(c)-c) - drain until empty
+	secs := simulateCapTimeToEmpty(capGJ, rechargeSec, drainGJs)
 	st.Stable = false
 	st.TimeToEmptySec = math.Round(secs)
 	mins := int(secs) / 60
 	rem := int(secs) % 60
 	st.FormattedTime = fmt.Sprintf("%02d:%02d", mins, rem)
 	return st
+}
+
+// simulateCapTimeToEmpty integrates the official capacitor recharge formula in 0.5s steps (cap at 1 hour).
+func simulateCapTimeToEmpty(capGJ, rechargeSec, drainGJs float64) float64 {
+	if capGJ <= 0 {
+		return 0
+	}
+	if rechargeSec <= 0 {
+		return capGJ / math.Max(drainGJs, 0.1)
+	}
+	const dt = 0.5
+	cur := capGJ
+	for t := 0.0; t < 3600; t += dt {
+		c := math.Max(0, cur/capGJ)
+		recharge := (10.0 * capGJ / rechargeSec) * (math.Sqrt(c) - c)
+		cur += (recharge - drainGJs) * dt
+		if cur <= 0 {
+			return t + dt
+		}
+	}
+	return 3600
 }
 
 func parseCapBoosterChargeGJ(name string) float64 {
