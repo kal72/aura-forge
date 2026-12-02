@@ -2131,28 +2131,35 @@ templ TacticalPage(data *service.TacticalViewData) {
 								</template>
 							</div>
 
-							<!-- Live Module Toggles + Enemy EWAR Toggles -->
+							<!-- Live Module Toggles (Dynamically matched to fitted modules) + Enemy EWAR Toggles -->
 							<div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
 								<button
 									type="button"
+									x-show="sim && (sim.navigation.has_active_mwd || sim.capacitor.prop_drain_gjs > 0)"
 									@click="livePropOn = !livePropOn"
 									:class="livePropOn ? 'border-sky-400/70 bg-sky-500/20 text-sky-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
 									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition"
-								>Prop</button>
+									x-text="sim && sim.navigation.has_active_mwd ? 'MWD' : 'AB'"
+								></button>
 								<button
 									type="button"
+									x-show="sim && (sim.active_shield_rep_hps > 0 || sim.active_armor_rep_hps > 0)"
 									@click="liveRepOn = !liveRepOn"
 									:class="liveRepOn ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
 									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition"
-								>Rep</button>
+									x-text="sim && sim.active_shield_rep_hps > 0 && sim.active_armor_rep_hps > 0 ? 'Rep' : (sim && sim.active_shield_rep_hps > 0 ? 'Shield Boost' : 'Armor Rep')"
+								></button>
 								<button
 									type="button"
+									x-show="sim && sim.offense && sim.offense.has_pilot_web"
 									@click="liveWebOn = !liveWebOn"
 									:class="liveWebOn ? 'border-amber-400/70 bg-amber-500/20 text-amber-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
 									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition"
-								>Web</button>
+									x-text="'Web ' + (sim && sim.offense ? sim.offense.pilot_web_range_km : 10) + 'km'"
+								></button>
 								<button
 									type="button"
+									x-show="sim && sim.offense && (sim.offense.turret_dps > 0 || sim.offense.missile_dps > 0)"
 									@click="if (!liveBurnedOut) liveOverheat = !liveOverheat"
 									:disabled="liveBurnedOut"
 									:class="liveOverheat ? 'border-rose-400 bg-rose-500/30 text-white animate-pulse' : 'border-slate-700 bg-slate-950/60 text-slate-300'"
