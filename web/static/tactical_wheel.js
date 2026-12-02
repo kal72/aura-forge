@@ -164,6 +164,9 @@
 
 			// Combat Arena Fase 3: Real-Time 60 fps Live Flight & Combat Sandbox state
 			liveModalOpen: false,
+			liveOpponentSelect: 'preset:l3_boss',
+			liveCustomEnemy: null,
+			liveLoadingEnemy: false,
 			liveRunning: false,
 			liveFinished: false,
 			liveOutcome: '', // 'VICTORY' | 'DEFEAT' | ''
@@ -1747,6 +1750,13 @@
 			// =================================================================
 			openLiveArenaModal(autoStart = false) {
 				this.liveModalOpen = true;
+				if (!this.npcResults || this.npcResults.length === 0) {
+					this.fetchNPCs();
+				}
+				if (this.duelOpponentMode === 'preset') {
+					this.liveOpponentSelect = 'preset:' + (this.duelOpponentKey || 'l3_boss');
+					this.liveCustomEnemy = null;
+				}
 				this.resetLiveArena();
 				this.$nextTick(() => {
 					requestAnimationFrame(() => {
@@ -1754,6 +1764,91 @@
 						if (autoStart) this.toggleLiveArena();
 					});
 				});
+			},
+
+			async selectLiveOpponent(val) {
+				if (!val) return;
+				this.liveOpponentSelect = val;
+				this.pauseLiveArena();
+
+				if (val.startsWith('preset:')) {
+					this.duelOpponentMode = 'preset';
+					this.duelOpponentKey = val.slice(7);
+					this.duelResult = null;
+					this.liveCustomEnemy = null;
+					this.resetLiveArena();
+					return;
+				}
+
+				this.liveLoadingEnemy = true;
+				try {
+					if (val.startsWith('saved:') || val.startsWith('doc:')) {
+						let targetFit = null;
+						if (val.startsWith('saved:')) {
+							const id = Number(val.slice(6));
+							const sf = (this.savedFittings || []).find((x) => x.id === id);
+							if (sf && sf.fit) targetFit = sf.fit;
+						} else {
+							const key = val.slice(4);
+							const pr = (this.presets || []).find((x) => x.key === key);
+							if (pr && pr.fit) targetFit = pr.fit;
+						}
+						if (targetFit) {
+							const res = await fetch('/tactical/api/duel', {
+								method: 'POST',
+								headers: { 'Content-Type': 'application/json' },
+								body: JSON.stringify({
+									fit: this.fit,
+									opponent_fit: targetFit,
+									range_km: Number(this.duelRangeKM) || 18,
+									enemy_web: this.duelEnemyWeb,
+									enemy_scram: this.duelEnemyScram,
+									enemy_neut: this.duelEnemyNeut,
+								}),
+							});
+							const data = await res.json();
+							if (res.ok && data && data.opponent) {
+								this.liveCustomEnemy = data.opponent;
+							}
+						}
+					} else if (val.startsWith('npc:')) {
+						const tid = Number(val.slice(4));
+						const npc = (this.npcResults || []).find((x) => x.type_id === tid);
+						const res = await fetch('/tactical/api/wave', {
+							method: 'POST',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify({
+								fit: this.fit,
+								range_km: Number(this.duelRangeKM) || 18,
+								custom_npcs: [{ type_id: tid, name: (npc && npc.name) || ('NPC #' + tid), count: 1 }],
+							}),
+						});
+						const data = await res.json();
+						const eSpec = data && data.scenario && data.scenario.enemies && data.scenario.enemies[0];
+						if (res.ok && eSpec) {
+							this.liveCustomEnemy = {
+								name: eSpec.name,
+								total_ehp: eSpec.ehp,
+								dps: eSpec.dps,
+								active_tank_ehps: 0,
+								optimal_km: eSpec.optimal_km,
+								falloff_km: eSpec.falloff_km,
+								tracking_score: eSpec.tracking_score,
+								speed_ms: eSpec.speed_ms,
+								sig_radius_m: eSpec.sig_radius_m,
+								neut_gjs: eSpec.neut_gjs,
+								damage_profile: eSpec.damage_profile,
+							};
+							this.duelEnemyWeb = !!eSpec.has_web;
+							this.duelEnemyScram = !!eSpec.has_scram;
+							this.duelEnemyNeut = (eSpec.neut_gjs || 0) > 0;
+						}
+					}
+				} catch (_) {
+				} finally {
+					this.liveLoadingEnemy = false;
+					this.resetLiveArena();
+				}
 			},
 
 			closeLiveArenaModal() {
@@ -1764,7 +1859,8 @@
 			resetLiveArena() {
 				this.pauseLiveArena();
 				const s = this.sim;
-				const activeOp = (this.duelResult && this.duelResult.opponent)
+				const activeOp = this.liveCustomEnemy
+					|| (this.duelResult && this.duelResult.opponent)
 					|| (this.duelOpponents || []).find((o) => o.key === this.duelOpponentKey)
 					|| { name: 'L3 Pirate Cruiser Boss', total_ehp: 24000, dps: 210, active_tank_ehps: 45, optimal_km: 20, falloff_km: 10, tracking_score: 32, speed_ms: 240, sig_radius_m: 140, neut_gjs: 0 };
 

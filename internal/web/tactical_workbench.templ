@@ -2071,16 +2071,32 @@ templ TacticalPage(data *service.TacticalViewData) {
 							<span x-show="liveState && liveState.scrammedNow" class="rounded border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-mono font-bold text-rose-200 animate-pulse">MWD SCRAMMED</span>
 						</div>
 						<div class="flex flex-wrap items-center gap-1.5">
-							<!-- Quick Opponent Switcher right inside the Bridge -->
+							<!-- Expanded Opponent Switcher: Presets + Saved/Doctrine Fits + Real CCP SDE NPCs -->
 							<select
 								aria-label="Live Opponent"
-								x-model="duelOpponentKey"
-								@change="duelOpponentMode = 'preset'; duelResult = null; resetLiveArena()"
-								class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-slate-100 focus:border-sky-400 focus:outline-none"
+								:value="liveOpponentSelect"
+								@change="selectLiveOpponent($event.target.value)"
+								:disabled="liveLoadingEnemy"
+								class="max-w-[260px] truncate rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-50"
 							>
-								<template x-for="op in duelOpponents" :key="'live-op-' + op.key">
-									<option :value="op.key" x-text="op.name"></option>
-								</template>
+								<optgroup label="Presets (PvE &amp; PvP Archetypes)" class="bg-slate-950 text-slate-300">
+									<template x-for="op in duelOpponents" :key="'live-op-' + op.key">
+										<option :value="'preset:' + op.key" class="bg-slate-950 text-slate-100" x-text="op.name"></option>
+									</template>
+								</optgroup>
+								<optgroup label="Saved Fits &amp; Starter Doctrines (Fit-vs-Fit)" class="bg-slate-950 text-violet-300">
+									<template x-for="sf in savedFittings" :key="'live-sf-' + sf.id">
+										<option :value="'saved:' + sf.id" class="bg-slate-950 text-violet-200" x-text="'Fit: ' + sf.name + ' (' + sf.ship_name + ')'"></option>
+									</template>
+									<template x-for="pr in presets" :key="'live-pr-' + pr.key">
+										<option :value="'doc:' + pr.key" class="bg-slate-950 text-emerald-200" x-text="'Doctrine: ' + pr.ship_name"></option>
+									</template>
+								</optgroup>
+								<optgroup label="Real CCP SDE NPCs (Live Dogma Stats)" class="bg-slate-950 text-amber-300">
+									<template x-for="npc in npcResults" :key="'live-npc-' + npc.type_id">
+										<option :value="'npc:' + npc.type_id" class="bg-slate-950 text-amber-100" x-text="npc.faction + ' • ' + npc.name + ' (' + npc.class + ')'"></option>
+									</template>
+								</optgroup>
 							</select>
 							<button
 								type="button"
