@@ -171,9 +171,12 @@
 
 			// Combat Arena Fase 3: Real-Time 60 fps Live Flight & Combat Sandbox state
 			liveModalOpen: false,
+			liveMode: '1v1', // '1v1' | 'wave'
 			liveOpponentSelect: 'preset:l3_boss',
 			liveCustomEnemy: null,
 			liveLoadingEnemy: false,
+			liveBannerText: '',
+			liveBannerLife: 0,
 			liveRunning: false,
 			liveFinished: false,
 			liveOutcome: '', // 'VICTORY' | 'DEFEAT' | ''
@@ -1860,6 +1863,7 @@
 			// Combat Arena Fase 3: Real-Time 60 fps Live Flight & Combat Sandbox
 			// =================================================================
 			openLiveArenaModal(autoStart = false) {
+				this.liveMode = '1v1';
 				this.liveModalOpen = true;
 				if (!this.npcResults || this.npcResults.length === 0) {
 					this.fetchNPCs();
@@ -1875,6 +1879,111 @@
 						if (autoStart) this.toggleLiveArena();
 					});
 				});
+			},
+
+			async openLiveWaveModal() {
+				if (!this.waveResult || !this.waveResult.resolved_waves || this.waveResult.resolved_waves.length === 0) {
+					await this.runWaveSim();
+				}
+				this.liveMode = 'wave';
+				this.liveModalOpen = true;
+				this.resetLiveArena();
+				this.$nextTick(() => {
+					requestAnimationFrame(() => {
+						this.drawLiveArenaCanvas();
+						this.toggleLiveArena();
+					});
+				});
+			},
+
+			spawnWaveEnemies(specs, waveNum) {
+				const list = [];
+				let seq = 1;
+				const total = specs.reduce((a, b) => a + Math.max(1, b.count || 1), 0);
+				for (const sp of specs) {
+					const cnt = Math.max(1, sp.count || 1);
+					for (let i = 1; i <= cnt; i++) {
+						const angle = ((seq - 1) / Math.max(1, total)) * Math.PI * 1.4 - Math.PI * 0.7;
+						const distM = Math.max(10000, Math.min(26000, (sp.optimal_km || 18) * 950));
+						list.push({
+							id: 'w' + waveNum + '-' + seq,
+							name: cnt > 1 ? (sp.name + ' #' + i) : sp.name,
+							cls: sp.class || 'Cruiser',
+							x: Math.cos(angle) * distM,
+							y: Math.sin(angle) * distM,
+							vx: 0,
+							vy: 0,
+							heading: angle + Math.PI,
+							maxHP: Math.max(sp.ehp || 5000, 300),
+							hp: Math.max(sp.ehp || 5000, 300),
+							dps: sp.dps || 80,
+							activeTank: 0,
+							optKM: sp.optimal_km || 16,
+							fallKM: sp.falloff_km || 8,
+							tracking: sp.tracking_score || 40,
+							speedMS: sp.speed_ms || 260,
+							sigM: sp.sig_radius_m || 120,
+							hasWeb: !!sp.has_web,
+							hasScram: !!sp.has_scram,
+							neutGJs: sp.neut_gjs || 0,
+							dmgProfile: sp.damage_profile || { em: 0.25, thermal: 0.35, kinetic: 0.25, explosive: 0.15 },
+							alive: true,
+							trail: [],
+						});
+						seq++;
+					}
+				}
+				return list;
+			},
+
+			getLivePrimaryEnemy() {
+				const st = this.liveState;
+				if (!st || !st.enemies || st.enemies.length === 0) return null;
+				let t = st.enemies.find((e) => e.id === st.targetId && e.alive);
+				if (!t) {
+					t = st.enemies.find((e) => e.alive) || st.enemies[0];
+					if (t) st.targetId = t.id;
+				}
+				st.enemy = t;
+				return t;
+			},
+
+			lockLiveEnemy(id) {
+				if (!this.liveState || !this.liveState.enemies) return;
+				const found = this.liveState.enemies.find((e) => e.id === id && e.alive);
+				if (found) {
+					this.liveState.targetId = found.id;
+					this.liveState.enemy = found;
+					this.drawLiveArenaCanvas();
+				}
+			},
+
+			handleLiveCanvasClick(ev) {
+				const canvas = this.$refs.liveArenaCanvas;
+				const st = this.liveState;
+				if (!canvas || !st || !st.enemies) return;
+				const rect = canvas.getBoundingClientRect();
+				const clickX = ev.clientX - rect.left;
+				const clickY = ev.clientY - rect.top;
+				const w = canvas.clientWidth || 560;
+				const h = canvas.clientHeight || 340;
+				const cx = w / 2, cy = h / 2;
+				const pxPerM = st.lastPxPerM || ((Math.min(w, h) * 0.44) / 20000);
+
+				let best = null, bestD = 30;
+				for (const e of st.enemies) {
+					if (!e.alive) continue;
+					const ex = cx + e.x * pxPerM;
+					const ey = cy + e.y * pxPerM;
+					const d = Math.hypot(clickX - ex, clickY - ey);
+					if (d < bestD) {
+						bestD = d;
+						best = e;
+					}
+				}
+				if (best) {
+					this.lockLiveEnemy(best.id);
+				}
 			},
 
 			async selectLiveOpponent(val) {
@@ -1970,12 +2079,6 @@
 			resetLiveArena() {
 				this.pauseLiveArena();
 				const s = this.sim;
-				const activeOp = this.liveCustomEnemy
-					|| (this.duelResult && this.duelResult.opponent)
-					|| (this.duelOpponents || []).find((o) => o.key === this.duelOpponentKey)
-					|| { name: 'L3 Pirate Cruiser Boss', total_ehp: 24000, dps: 210, active_tank_ehps: 45, optimal_km: 20, falloff_km: 10, tracking_score: 32, speed_ms: 240, sig_radius_m: 140, neut_gjs: 0 };
-
-				const startDistM = Math.max(8000, Math.min(35000, (Number(this.duelRangeKM) || 18) * 1000));
 				const maxS = (s && s.shield && s.shield.raw_hp) || 2000;
 				const maxA = (s && s.armor && s.armor.raw_hp) || 2500;
 				const maxH = (s && s.structure && s.structure.raw_hp) || 1800;
@@ -1988,25 +2091,39 @@
 				this.liveAccumSec = 0;
 				this.liveHeatPct = 0;
 				this.liveBurnedOut = false;
+				this.liveBannerText = '';
+				this.liveBannerLife = 0;
 				this.liveBeams = [];
 				this.liveFloaters = [];
 				this.liveTrailPilot = [];
 				this.liveTrailEnemy = [];
 
-				this.liveState = {
-					pilot: {
-						x: -startDistM * 0.45,
-						y: 0,
-						vx: 0,
-						vy: 0,
-						heading: 0,
-						maxShield: maxS, shield: maxS,
-						maxArmor: maxA, armor: maxA,
-						maxHull: maxH, hull: maxH,
-						maxCap: maxCap, cap: maxCap,
-					},
-					enemy: {
+				let enemies = [];
+				let waveQueue = [];
+				let totalWaves = 1;
+				let siteName = '';
+				let bountyISK = 0;
+				let pilotStartX = -9000;
+
+				if (this.liveMode === 'wave' && this.waveResult && this.waveResult.resolved_waves && this.waveResult.resolved_waves.length > 0) {
+					const rw = this.waveResult.resolved_waves;
+					enemies = this.spawnWaveEnemies(rw[0], 1);
+					waveQueue = rw.slice(1);
+					totalWaves = rw.length;
+					siteName = (this.waveResult.scenario && this.waveResult.scenario.name) || 'Multi-Wave Site';
+					bountyISK = this.waveResult.est_reward_isk || 0;
+					pilotStartX = -11000;
+				} else {
+					const activeOp = this.liveCustomEnemy
+						|| (this.duelResult && this.duelResult.opponent)
+						|| (this.duelOpponents || []).find((o) => o.key === this.duelOpponentKey)
+						|| { name: 'L3 Pirate Cruiser Boss', total_ehp: 24000, dps: 210, active_tank_ehps: 45, optimal_km: 20, falloff_km: 10, tracking_score: 32, speed_ms: 240, sig_radius_m: 140, neut_gjs: 0 };
+					const startDistM = Math.max(8000, Math.min(35000, (Number(this.duelRangeKM) || 18) * 1000));
+					pilotStartX = -startDistM * 0.45;
+					enemies = [{
+						id: 'e1',
 						name: activeOp.name || 'Hostile Cruiser',
+						cls: 'Cruiser',
 						x: startDistM * 0.55,
 						y: 0,
 						vx: 0,
@@ -2021,15 +2138,49 @@
 						tracking: activeOp.tracking_score || 35,
 						speedMS: activeOp.speed_ms || 250,
 						sigM: activeOp.sig_radius_m || 135,
+						hasWeb: false,
+						hasScram: false,
 						neutGJs: activeOp.neut_gjs || 0,
 						dmgProfile: activeOp.damage_profile || { em: 0.25, thermal: 0.35, kinetic: 0.25, explosive: 0.15 },
+						alive: true,
+						trail: [],
+					}];
+				}
+
+				const primary = enemies[0];
+				const initDistM = primary ? Math.hypot(primary.x - pilotStartX, primary.y) : 18000;
+
+				this.liveState = {
+					pilot: {
+						x: pilotStartX,
+						y: 0,
+						vx: 0,
+						vy: 0,
+						heading: 0,
+						maxShield: maxS, shield: maxS,
+						maxArmor: maxA, armor: maxA,
+						maxHull: maxH, hull: maxH,
+						maxCap: maxCap, cap: maxCap,
 					},
-					distKM: Math.round(startDistM / 100) / 10,
+					enemy: primary,
+					enemies: enemies,
+					targetId: primary ? primary.id : '',
+					waveNum: 1,
+					totalWaves: totalWaves,
+					waveQueue: waveQueue,
+					siteName: siteName,
+					bountyISK: bountyISK,
+					distKM: Math.round(initDistM / 100) / 10,
 					transversalMS: 0,
 					angularRadS: 0,
 					pilotAppliedDPS: 0,
+					pilotExpectedDPS: 0,
+					pilotHitPct: 100,
+					pilotFireStatus: 'OK',
+					pilotDmgHistory: [],
 					enemyAppliedDPS: 0,
 					scrammedNow: false,
+					lastPxPerM: 0.01,
 				};
 				this.$nextTick(() => this.drawLiveArenaCanvas());
 			},
@@ -2087,32 +2238,43 @@
 				const s = this.sim;
 				const nav = (s && s.navigation) || {};
 				const off = (s && s.offense) || {};
-				const cap = (s && s.capacitor) || {};
-
 				const p = st.pilot;
-				const e = st.enemy;
-				const dx = e.x - p.x;
-				const dy = e.y - p.y;
+				const target = this.getLivePrimaryEnemy();
+				if (!target) return;
+
+				if (this.liveBannerLife > 0) {
+					this.liveBannerLife = Math.max(0, this.liveBannerLife - dt);
+				}
+
+				const dx = target.x - p.x;
+				const dy = target.y - p.y;
 				const distM = Math.max(500, Math.hypot(dx, dy));
 				const ux = dx / distM;
 				const uy = dy / distM;
-				const tx = -uy; // tangent unit vector (orbit CCW)
+				const tx = -uy;
 				const ty = ux;
 
-				// Scram & Web checks
-				const scrammed = this.duelEnemyScram && distM <= 9500 && nav.has_active_mwd;
+				// Check live EWAR from ALL surviving enemies + manual checkboxes
+				let anyScram = this.duelEnemyScram && distM <= 9500;
+				let anyWeb = this.duelEnemyWeb && distM <= 11000;
+				for (const en of st.enemies) {
+					if (!en.alive) continue;
+					const ed = Math.hypot(en.x - p.x, en.y - p.y);
+					if (en.hasScram && ed <= 10000) anyScram = true;
+					if (en.hasWeb && ed <= 12000) anyWeb = true;
+				}
+				const scrammed = anyScram && nav.has_active_mwd;
 				st.scrammedNow = scrammed;
+
 				let pilotMaxSpd = this.livePropOn
 					? (scrammed ? (nav.scrammed_velocity_ms || 250) : (nav.max_velocity_ms || 450))
 					: (nav.scrammed_velocity_ms || Math.max(180, (nav.max_velocity_ms || 450) * 0.35));
-				if (this.duelEnemyWeb && distM <= 11000) {
-					pilotMaxSpd *= 0.40;
-				}
+				if (anyWeb) pilotMaxSpd *= 0.40;
 				if (p.cap <= p.maxCap * 0.04 && this.livePropOn) {
 					pilotMaxSpd = nav.scrammed_velocity_ms || 220;
 				}
 
-				// Desired velocity vector for pilot based on EVE flight command
+				// Desired velocity vector for pilot relative to locked primary target
 				let desiredPx = 0, desiredPy = 0;
 				const orbitDesired = (targetR) => {
 					const radialErr = (distM - targetR) / Math.max(targetR, 2000);
@@ -2138,13 +2300,8 @@
 						break;
 					case 'keep_range': {
 						const prefR = Math.max(4000, ((off.optimal_range_km || 14) * 0.85) * 1000);
-						if (distM > prefR + 1200) {
-							desiredPx = ux * pilotMaxSpd;
-							desiredPy = uy * pilotMaxSpd;
-						} else if (distM < prefR - 1200) {
-							desiredPx = -ux * pilotMaxSpd;
-							desiredPy = -uy * pilotMaxSpd;
-						}
+						if (distM > prefR + 1200) { desiredPx = ux * pilotMaxSpd; desiredPy = uy * pilotMaxSpd; }
+						else if (distM < prefR - 1200) { desiredPx = -ux * pilotMaxSpd; desiredPy = -uy * pilotMaxSpd; }
 						break;
 					}
 					case 'burn_away':
@@ -2153,7 +2310,6 @@
 						break;
 				}
 
-				// Smooth inertial acceleration
 				const alignTau = Math.max(1.2, (nav.align_time_seconds || 4.5) * 0.45);
 				const lerpP = Math.min(1, dt / alignTau);
 				p.vx += (desiredPx - p.vx) * lerpP;
@@ -2162,40 +2318,58 @@
 				p.y += p.vy * dt;
 				if (Math.hypot(p.vx, p.vy) > 5) p.heading = Math.atan2(p.vy, p.vx);
 
-				// Enemy AI flight (orbits around its own optimal range; slowed if pilot web is active in range)
-				let enemyMaxSpd = e.speedMS || 250;
+				// Update every alive enemy ship independently
 				const webRangeM = (off.pilot_web_range_km || 10) * 1000;
-				if (this.liveWebOn && off.has_pilot_web && distM <= webRangeM) {
-					enemyMaxSpd *= (1 - (off.pilot_web_factor || 0.55));
+				let sumX = p.x, sumY = p.y, bodyCount = 1;
+				for (let idx = 0; idx < st.enemies.length; idx++) {
+					const e = st.enemies[idx];
+					if (!e.alive) continue;
+					const edx = e.x - p.x;
+					const edy = e.y - p.y;
+					const edist = Math.max(500, Math.hypot(edx, edy));
+					const eux = edx / edist;
+					const euy = edy / edist;
+					const etx = -euy;
+					const ety = eux;
+
+					let enemyMaxSpd = e.speedMS || 250;
+					if (e.id === target.id && this.liveWebOn && off.has_pilot_web && edist <= webRangeM) {
+						enemyMaxSpd *= (1 - (off.pilot_web_factor || 0.55));
+					}
+					const ePrefM = Math.max(3500, e.optKM * 880);
+					const eErr = (edist - ePrefM) / Math.max(ePrefM, 2500);
+					const eRad = Math.max(-0.85, Math.min(0.85, eErr * 1.3));
+					const orbitSign = idx % 2 === 0 ? -1 : 1;
+					const eDirX = (-eux) * eRad + (etx * orbitSign) * (1 - Math.abs(eRad) * 0.4);
+					const eDirY = (-euy) * eRad + (ety * orbitSign) * (1 - Math.abs(eRad) * 0.4);
+					const eNorm = Math.hypot(eDirX, eDirY) || 1;
+					const lerpE = Math.min(1, dt / 2.2);
+					e.vx += ((eDirX / eNorm) * enemyMaxSpd - e.vx) * lerpE;
+					e.vy += ((eDirY / eNorm) * enemyMaxSpd - e.vy) * lerpE;
+					e.x += e.vx * dt;
+					e.y += e.vy * dt;
+					if (Math.hypot(e.vx, e.vy) > 5) e.heading = Math.atan2(e.vy, e.vx);
+
+					sumX += e.x; sumY += e.y; bodyCount++;
 				}
-				const ePrefM = Math.max(3500, e.optKM * 900);
-				const eErr = (distM - ePrefM) / Math.max(ePrefM, 2500);
-				const eRad = Math.max(-0.85, Math.min(0.85, eErr * 1.3));
-				const eDirX = (-ux) * eRad + (-tx) * (1 - Math.abs(eRad) * 0.4);
-				const eDirY = (-uy) * eRad + (-ty) * (1 - Math.abs(eRad) * 0.4);
-				const eNorm = Math.hypot(eDirX, eDirY) || 1;
-				const lerpE = Math.min(1, dt / 2.2);
-				e.vx += ((eDirX / eNorm) * enemyMaxSpd - e.vx) * lerpE;
-				e.vy += ((eDirY / eNorm) * enemyMaxSpd - e.vy) * lerpE;
-				e.x += e.vx * dt;
-				e.y += e.vy * dt;
-				if (Math.hypot(e.vx, e.vy) > 5) e.heading = Math.atan2(e.vy, e.vx);
 
-				// Recenter world softly around midpoint so ships never drift off-screen
-				const midX = (p.x + e.x) / 2;
-				const midY = (p.y + e.y) / 2;
+				// Softly recenter camera around battlefield centroid
+				const midX = sumX / bodyCount;
+				const midY = sumY / bodyCount;
 				p.x -= midX; p.y -= midY;
-				e.x -= midX; e.y -= midY;
-
-				// Record short orbital motion trails
+				for (const e of st.enemies) {
+					e.x -= midX; e.y -= midY;
+					if (e.alive) {
+						e.trail.push({ x: e.x, y: e.y });
+						if (e.trail.length > 28) e.trail.shift();
+					}
+				}
 				this.liveTrailPilot.push({ x: p.x, y: p.y });
-				this.liveTrailEnemy.push({ x: e.x, y: e.y });
 				if (this.liveTrailPilot.length > 42) this.liveTrailPilot.shift();
-				if (this.liveTrailEnemy.length > 42) this.liveTrailEnemy.shift();
 
-				// True 2D vector transversal & angular velocity
-				const relVx = e.vx - p.vx;
-				const relVy = e.vy - p.vy;
+				// True 2D vector transversal & angular velocity vs locked primary target
+				const relVx = target.vx - p.vx;
+				const relVy = target.vy - p.vy;
 				const radialComp = relVx * ux + relVy * uy;
 				const transVx = relVx - radialComp * ux;
 				const transVy = relVy - radialComp * uy;
@@ -2204,7 +2378,6 @@
 				st.transversalMS = Math.round(transMS);
 				st.angularRadS = Math.round((transMS / distM) * 10000) / 10000;
 
-				// Fade beams & floating combat text
 				this.liveBeams = this.liveBeams
 					.map((b) => ({ ...b, life: b.life - dt }))
 					.filter((b) => b.life > 0);
@@ -2212,24 +2385,37 @@
 					.map((f) => ({ ...f, life: f.life - dt, dy: f.dy - 26 * dt }))
 					.filter((f) => f.life > 0);
 
-				// 1-second CCP combat & capacitor tick
 				this.liveAccumSec += dt;
 				while (this.liveAccumSec >= 1.0 && !this.liveFinished) {
 					this.liveAccumSec -= 1.0;
 					this.liveElapsedSec += 1;
-					this.stepLiveCombatTick(distM / 1000, transMS, transMS / distM, scrammed);
+					this.stepLiveCombatTick(scrammed);
 				}
 			},
 
-			stepLiveCombatTick(distKM, transMS, angularRadS, scrammed) {
+			stepLiveCombatTick(scrammed) {
 				const st = this.liveState;
 				const s = this.sim;
 				if (!st || !s) return;
 				const p = st.pilot;
-				const e = st.enemy;
+				const target = this.getLivePrimaryEnemy();
+				if (!target) return;
 				const off = s.offense || {};
 				const nav = s.navigation || {};
 				const cap = s.capacitor || {};
+
+				// Always compute live geometry directly against the currently locked target
+				const tdx = target.x - p.x;
+				const tdy = target.y - p.y;
+				const tDistM = Math.max(500, Math.hypot(tdx, tdy));
+				const tux = tdx / tDistM;
+				const tuy = tdy / tDistM;
+				const trvx = target.vx - p.vx;
+				const trvy = target.vy - p.vy;
+				const tRad = trvx * tux + trvy * tuy;
+				const transMS = Math.hypot(trvx - tRad * tux, trvy - tRad * tuy);
+				const distKM = tDistM / 1000;
+				const angularRadS = transMS / tDistM;
 
 				// Overheat thermal management
 				if (this.liveOverheat && !this.liveBurnedOut) {
@@ -2237,99 +2423,162 @@
 					if (this.liveHeatPct >= 100) {
 						this.liveBurnedOut = true;
 						this.liveOverheat = false;
-						this.liveFloaters.push({ target: 'pilot', text: 'WEAPONS OVERHEATED!', color: '#fb7185', life: 1.5, dy: 0 });
+						this.liveFloaters.push({ x: p.x, y: p.y, text: 'WEAPONS OVERHEATED!', color: '#fb7185', life: 1.5, dy: 0 });
 					}
 				} else {
 					this.liveHeatPct = Math.max(0, this.liveHeatPct - 3.0);
-					if (this.liveBurnedOut && this.liveHeatPct <= 50) {
-						this.liveBurnedOut = false;
-					}
+					if (this.liveBurnedOut && this.liveHeatPct <= 50) this.liveBurnedOut = false;
 				}
 				const heatDmgMult = this.liveBurnedOut ? 0 : (this.liveOverheat ? 1.15 : 1.0);
 
-				// 1. Pilot Applied DPS using true live angular velocity + Max Targeting Range cutoff
+				// 1. Pilot Applied DPS against locked primary target (Per-Turret CCP Multi-Roll + Expected DPS)
 				let pilotTurret = 0, pilotMissile = 0, pilotDrone = 0;
+				let expectedTurret = 0, expectedMissile = 0, expectedDrone = 0;
 				let hitQualityLabel = 'HITS';
+				let turretHitP = 0;
+				let turretHits = 0, turretWrecks = 0;
+				const hasTurrets = (off.turret_dps || 0) > 0;
+				const hasMissiles = (off.missile_dps || 0) > 0;
+				const hasDrones = (off.drone_dps || 0) > 0;
 				const maxLockKM = (s.targeting && s.targeting.max_targeting_range_km) || 0;
 				const outOfLock = maxLockKM > 0 && distKM > maxLockKM;
-				if (!outOfLock && (off.turret_dps || 0) > 0 && heatDmgMult > 0) {
+
+				if (!outOfLock && hasTurrets && heatDmgMult > 0) {
 					const opt = Math.max(off.optimal_range_km || 1, 1);
 					const fall = Math.max(off.falloff_range_km || 0.5, 0.5);
-					const hitP = this.ccpTurretHitChance(distKM, opt, fall, off.turret_tracking, angularRadS, e.sigM);
-					const roll = Math.random();
-					if (roll < 0.01 && hitP > 0.01) {
-						pilotTurret = off.turret_dps * 3.0 * heatDmgMult;
+					turretHitP = this.ccpTurretHitChance(distKM, opt, fall, off.turret_tracking, angularRadS, target.sigM);
+					expectedTurret = off.turret_dps * this.ccpTurretAvgDamageMult(turretHitP) * heatDmgMult;
+
+					// Roll per fitted turret (exact CCP distribution; avoids binary 0 vs 1-shot spikes)
+					const gunCount = Math.max(1, (s.fitting && s.fitting.turrets_used) || 4);
+					const perGunDPS = (off.turret_dps * heatDmgMult) / gunCount;
+					let maxMult = 0;
+					for (let g = 0; g < gunCount; g++) {
+						const roll = Math.random();
+						if (roll < 0.01 && roll < turretHitP) {
+							pilotTurret += perGunDPS * 3.0;
+							turretWrecks++;
+							turretHits++;
+							maxMult = Math.max(maxMult, 3.0);
+						} else if (roll < turretHitP) {
+							const mult = roll + 0.49;
+							pilotTurret += perGunDPS * mult;
+							turretHits++;
+							maxMult = Math.max(maxMult, mult);
+						}
+					}
+					if (turretWrecks > 0) {
 						hitQualityLabel = 'WRECKS';
-					} else if (roll < hitP) {
-						pilotTurret = off.turret_dps * (roll + 0.49) * heatDmgMult;
-						hitQualityLabel = roll > 0.72 ? 'SMASHES' : (roll > 0.42 ? 'PENETRATES' : (roll > 0.18 ? 'HITS' : 'GLANCES'));
+					} else if (turretHits > 0) {
+						hitQualityLabel = maxMult > 1.21 ? 'SMASHES' : (maxMult > 0.91 ? 'PENETRATES' : (maxMult > 0.67 ? 'HITS' : 'GLANCES'));
 					} else {
-						pilotTurret = 0;
 						hitQualityLabel = 'MISS';
 					}
 				}
-				if (!outOfLock && (off.missile_dps || 0) > 0 && heatDmgMult > 0) {
+				if (!outOfLock && hasMissiles && heatDmgMult > 0) {
 					const mRange = off.missile_range_km || Math.max(off.optimal_range_km || 28, 28);
 					if (distKM <= mRange) {
-						const eSpd = Math.hypot(e.vx, e.vy);
-						pilotMissile = off.missile_dps * this.ccpMissileApplication(e.sigM, eSpd, off.missile_exp_radius_m, off.missile_exp_vel_ms, off.missile_drf) * heatDmgMult;
+						const eSpd = Math.hypot(target.vx, target.vy);
+						pilotMissile = off.missile_dps * this.ccpMissileApplication(target.sigM, eSpd, off.missile_exp_radius_m, off.missile_exp_vel_ms, off.missile_drf) * heatDmgMult;
+						expectedMissile = pilotMissile;
 					}
 				}
-				if (!outOfLock && (off.drone_dps || 0) > 0) {
+				if (!outOfLock && hasDrones) {
 					const dRange = off.drone_range_km || 45;
 					if (distKM <= dRange) {
-						const eSpd = Math.hypot(e.vx, e.vy);
-						const dHit = this.ccpTurretHitChance(1.5, 2.5, 2.5, 85, eSpd / 1500, e.sigM);
+						const eSpd = Math.hypot(target.vx, target.vy);
+						const dHit = this.ccpTurretHitChance(1.5, 2.5, 2.5, 85, eSpd / 1500, target.sigM);
 						pilotDrone = off.drone_dps * this.ccpTurretAvgDamageMult(dHit);
+						expectedDrone = pilotDrone;
 					}
 				}
 				const pilotTotal = pilotTurret + pilotMissile + pilotDrone;
-				st.pilotAppliedDPS = Math.round(pilotTotal * 10) / 10;
+				const expectedTotal = expectedTurret + expectedMissile + expectedDrone;
+				const baseMaxDPS = Math.max(1, (off.turret_dps || 0) * heatDmgMult + (off.missile_dps || 0) * heatDmgMult + (off.drone_dps || 0));
 
-				// Visual FX for pilot fire
+				// Rolling 3-second dealt DPS + exact CCP Expected DPS & Fire Status
+				if (!Array.isArray(st.pilotDmgHistory)) st.pilotDmgHistory = [];
+				st.pilotDmgHistory.push(pilotTotal);
+				if (st.pilotDmgHistory.length > 3) st.pilotDmgHistory.shift();
+				const rollingDPS = st.pilotDmgHistory.reduce((a, b) => a + b, 0) / st.pilotDmgHistory.length;
+
+				st.pilotExpectedDPS = Math.round(expectedTotal * 10) / 10;
+				st.pilotAppliedDPS = Math.round(rollingDPS * 10) / 10;
+				st.pilotHitPct = hasTurrets && !hasMissiles && !hasDrones
+					? Math.round(turretHitP * 100)
+					: Math.min(100, Math.round((expectedTotal / baseMaxDPS) * 100));
+
+				if (!hasTurrets && !hasMissiles && !hasDrones) {
+					st.pilotFireStatus = 'NO WEAPONS';
+				} else if (outOfLock) {
+					st.pilotFireStatus = 'OUT OF LOCK';
+				} else if (this.liveBurnedOut && !hasDrones) {
+					st.pilotFireStatus = 'OVERHEATED';
+				} else if (expectedTotal < 1) {
+					st.pilotFireStatus = 'OUT OF RANGE';
+				} else {
+					st.pilotFireStatus = 'OK';
+				}
+
 				if (outOfLock) {
-					this.liveFloaters.push({ target: 'enemy', text: 'OUT OF LOCK', color: '#f59e0b', life: 0.9, dy: 0 });
-				} else if (pilotTurret > 0 || pilotMissile > 0 || pilotDrone > 0) {
-					this.liveBeams.push({
-						from: 'pilot',
-						color: pilotMissile > pilotTurret ? '#fbbf24' : '#38bdf8',
-						life: 0.45,
-						maxLife: 0.45,
-					});
-					this.liveFloaters.push({
-						target: 'enemy',
-						text: (pilotTurret > 0 ? hitQualityLabel + ' ' : '') + Math.round(pilotTotal),
-						color: hitQualityLabel === 'WRECKS' ? '#fbbf24' : '#34d399',
-						life: 1.1,
-						dy: 0,
-					});
-				} else if ((off.turret_dps || 0) > 0) {
-					this.liveFloaters.push({ target: 'enemy', text: 'MISS', color: '#94a3b8', life: 0.85, dy: 0 });
+					this.liveFloaters.push({ x: target.x, y: target.y, text: 'OUT OF LOCK', color: '#f59e0b', life: 0.9, dy: 0 });
+				} else if (pilotTotal > 0) {
+					this.liveBeams.push({ x1: p.x, y1: p.y, x2: target.x, y2: target.y, color: pilotMissile > pilotTurret ? '#fbbf24' : '#38bdf8', life: 0.45, maxLife: 0.45 });
+					this.liveFloaters.push({ x: target.x, y: target.y, text: (pilotTurret > 0 ? hitQualityLabel + ' ' : '') + Math.round(pilotTotal), color: hitQualityLabel === 'WRECKS' ? '#fbbf24' : '#34d399', life: 1.05, dy: 0 });
+				} else if (st.pilotFireStatus === 'OUT OF RANGE') {
+					this.liveFloaters.push({ x: target.x, y: target.y, text: 'OUT OF RANGE', color: '#f59e0b', life: 0.85, dy: 0 });
+				} else if (hasTurrets && !this.liveBurnedOut) {
+					this.liveFloaters.push({ x: target.x, y: target.y, text: 'MISS', color: '#94a3b8', life: 0.85, dy: 0 });
 				}
 
-				// 2. Enemy Applied DPS using live pilot signature & angular velocity
+				// 2. Sum Enemy Applied DPS & Neut from ALL surviving ships in the wave
 				const pilotSig = scrammed ? (nav.scrammed_signature_m || 125) : (nav.signature_radius_m || 125);
-				const eHitP = this.ccpTurretHitChance(distKM, e.optKM, e.fallKM, e.tracking, angularRadS, pilotSig);
-				const enemyApplied = e.dps * this.ccpTurretAvgDamageMult(eHitP);
-				st.enemyAppliedDPS = Math.round(enemyApplied * 10) / 10;
-				if (enemyApplied > 5) {
-					this.liveBeams.push({ from: 'enemy', color: '#fb7185', life: 0.42, maxLife: 0.42 });
-					this.liveFloaters.push({ target: 'pilot', text: '-' + Math.round(enemyApplied), color: '#fb7185', life: 1.0, dy: 0 });
+				let totalEnemyApplied = 0;
+				let totalNeutGJs = 0;
+				let weightedProf = { em: 0, thermal: 0, kinetic: 0, explosive: 0 };
+				for (const en of st.enemies) {
+					if (!en.alive) continue;
+					const edx = en.x - p.x;
+					const edy = en.y - p.y;
+					const edM = Math.max(500, Math.hypot(edx, edy));
+					const eux = edx / edM, euy = edy / edM;
+					const rvx = en.vx - p.vx, rvy = en.vy - p.vy;
+					const rad = rvx * eux + rvy * euy;
+					const eAng = Math.hypot(rvx - rad * eux, rvy - rad * euy) / edM;
+					const eHitP = this.ccpTurretHitChance(edM / 1000, en.optKM, en.fallKM, en.tracking, eAng, pilotSig);
+					const eApp = en.dps * this.ccpTurretAvgDamageMult(eHitP);
+					totalEnemyApplied += eApp;
+					if (en.neutGJs > 0 && edM <= 24000) totalNeutGJs += en.neutGJs;
+					const dp = en.dmgProfile || { em: 0.25, thermal: 0.25, kinetic: 0.25, explosive: 0.25 };
+					weightedProf.em += (dp.em || 0) * eApp;
+					weightedProf.thermal += (dp.thermal || 0) * eApp;
+					weightedProf.kinetic += (dp.kinetic || 0) * eApp;
+					weightedProf.explosive += (dp.explosive || 0) * eApp;
+					if (eApp > 4) {
+						this.liveBeams.push({ x1: en.x, y1: en.y, x2: p.x, y2: p.y, color: '#fb7185', life: 0.38, maxLife: 0.38 });
+					}
+				}
+				st.enemyAppliedDPS = Math.round(totalEnemyApplied * 10) / 10;
+				if (totalEnemyApplied > 5) {
+					this.liveFloaters.push({ x: p.x, y: p.y, text: '-' + Math.round(totalEnemyApplied), color: '#fb7185', life: 0.95, dy: 0 });
+				}
+				if (totalEnemyApplied > 0) {
+					weightedProf.em /= totalEnemyApplied;
+					weightedProf.thermal /= totalEnemyApplied;
+					weightedProf.kinetic /= totalEnemyApplied;
+					weightedProf.explosive /= totalEnemyApplied;
+				} else {
+					weightedProf = target.dmgProfile;
 				}
 
-				// 3. Capacitor tick using exact Prop & Rep GJ/s drain from combat_sim.go
+				// 3. Capacitor tick using exact Prop & Rep GJ/s drain
 				const capFrac = Math.max(0.01, Math.min(1.0, p.cap / p.maxCap));
 				const capRegen = 4.0 * (cap.peak_recharge_gjs || 15) * Math.sqrt(capFrac) * (1 - Math.sqrt(capFrac));
 				let liveDrain = (cap.active_drain_gjs || 0);
-				if (!this.livePropOn || scrammed) {
-					liveDrain = Math.max(0, liveDrain - (cap.prop_drain_gjs || 0));
-				}
-				if (!this.liveRepOn) {
-					liveDrain = Math.max(0, liveDrain - (cap.rep_drain_gjs || 0));
-				}
-				if (this.duelEnemyNeut && distKM <= 24) {
-					liveDrain += (e.neutGJs > 0 ? e.neutGJs : 16);
-				}
+				if (!this.livePropOn || scrammed) liveDrain = Math.max(0, liveDrain - (cap.prop_drain_gjs || 0));
+				if (!this.liveRepOn) liveDrain = Math.max(0, liveDrain - (cap.rep_drain_gjs || 0));
+				if (this.duelEnemyNeut && distKM <= 24 && totalNeutGJs === 0) totalNeutGJs = 16;
+				liveDrain += totalNeutGJs;
 				p.cap = Math.min(p.maxCap, Math.max(0, p.cap + capRegen - liveDrain));
 				const cappedOut = p.cap <= p.maxCap * 0.04;
 
@@ -2339,17 +2588,13 @@
 					p.shield = Math.min(p.maxShield, p.shield + 4.0 * (s.passive_shield_peak_hps || 0) * Math.sqrt(sf) * (1 - Math.sqrt(sf)));
 				}
 				if (this.liveRepOn && !cappedOut) {
-					if ((s.active_shield_rep_hps || 0) > 0 && p.maxShield > 0) {
-						p.shield = Math.min(p.maxShield, p.shield + s.active_shield_rep_hps);
-					}
-					if ((s.active_armor_rep_hps || 0) > 0 && p.maxArmor > 0 && p.armor < p.maxArmor) {
-						p.armor = Math.min(p.maxArmor, p.armor + s.active_armor_rep_hps);
-					}
+					if ((s.active_shield_rep_hps || 0) > 0 && p.maxShield > 0) p.shield = Math.min(p.maxShield, p.shield + s.active_shield_rep_hps);
+					if ((s.active_armor_rep_hps || 0) > 0 && p.maxArmor > 0 && p.armor < p.maxArmor) p.armor = Math.min(p.maxArmor, p.armor + s.active_armor_rep_hps);
 				}
-				const sM = this.liveLayerDmgMult(s.shield, e.dmgProfile);
-				const aM = this.liveLayerDmgMult(s.armor, e.dmgProfile);
-				const hM = this.liveLayerDmgMult(s.structure, e.dmgProfile);
-				let rem = enemyApplied;
+				const sM = this.liveLayerDmgMult(s.shield, weightedProf);
+				const aM = this.liveLayerDmgMult(s.armor, weightedProf);
+				const hM = this.liveLayerDmgMult(s.structure, weightedProf);
+				let rem = totalEnemyApplied;
 				if (p.shield > 0 && rem > 0) {
 					const d = rem * sM;
 					if (d <= p.shield) { p.shield -= d; rem = 0; } else { rem -= p.shield / sM; p.shield = 0; }
@@ -2358,19 +2603,33 @@
 					const d = rem * aM;
 					if (d <= p.armor) { p.armor -= d; rem = 0; } else { rem -= p.armor / aM; p.armor = 0; }
 				}
-				if (rem > 0) {
-					p.hull = Math.max(0, p.hull - rem * hM);
+				if (rem > 0) p.hull = Math.max(0, p.hull - rem * hM);
+
+				// 5. Primary Target HP update & Multi-Wave Progression
+				target.hp = Math.min(target.maxHP, Math.max(0, target.hp + (target.activeTank || 0) - pilotTotal));
+				if (target.hp <= 0) {
+					target.alive = false;
+					this.liveFloaters.push({ x: target.x, y: target.y, text: 'DESTROYED!', color: '#fbbf24', life: 1.4, dy: -8 });
+					const nextAlive = st.enemies.find((en) => en.alive);
+					if (nextAlive) {
+						st.targetId = nextAlive.id;
+						st.enemy = nextAlive;
+					} else if (st.waveQueue && st.waveQueue.length > 0) {
+						// Spawn next sequential wave!
+						const nextSpecs = st.waveQueue.shift();
+						st.waveNum += 1;
+						st.enemies = this.spawnWaveEnemies(nextSpecs, st.waveNum);
+						st.targetId = st.enemies[0].id;
+						st.enemy = st.enemies[0];
+						this.liveBannerText = '⚡ WAVE ' + st.waveNum + ' / ' + st.totalWaves + ' INCOMING!';
+						this.liveBannerLife = 2.4;
+					} else {
+						this.liveFinished = true;
+						this.liveOutcome = 'VICTORY';
+						this.pauseLiveArena();
+					}
 				}
-
-				// 5. Enemy HP update
-				e.hp = Math.min(e.maxHP, Math.max(0, e.hp + e.activeTank - pilotTotal));
-
-				// Check end conditions
-				if (e.hp <= 0) {
-					this.liveFinished = true;
-					this.liveOutcome = 'VICTORY';
-					this.pauseLiveArena();
-				} else if (p.hull <= 0) {
+				if (p.hull <= 0) {
 					this.liveFinished = true;
 					this.liveOutcome = 'DEFEAT';
 					this.pauseLiveArena();
@@ -2395,13 +2654,16 @@
 
 				const cx = w / 2;
 				const cy = h / 2;
-				// Dynamic zoom so both ships always stay comfortably framed
-				const maxCoordM = Math.max(16000, Math.hypot(st.pilot.x, st.pilot.y) * 1.45, Math.hypot(st.enemy.x, st.enemy.y) * 1.45);
+				let maxCoordM = Math.max(16000, Math.hypot(st.pilot.x, st.pilot.y) * 1.45);
+				for (const en of (st.enemies || [])) {
+					if (en.alive) maxCoordM = Math.max(maxCoordM, Math.hypot(en.x, en.y) * 1.45);
+				}
 				const pxPerM = (Math.min(w, h) * 0.44) / maxCoordM;
+				st.lastPxPerM = pxPerM;
 				const toX = (m) => cx + m * pxPerM;
 				const toY = (m) => cy + m * pxPerM;
 
-				// Deep space grid circles
+				// Deep space tactical grid
 				ctx.strokeStyle = 'rgba(139, 92, 246, 0.13)';
 				ctx.lineWidth = 1;
 				for (const rKM of [10, 20, 30, 45]) {
@@ -2414,13 +2676,10 @@
 				}
 
 				const px = toX(st.pilot.x), py = toY(st.pilot.y);
-				const ex = toX(st.enemy.x), ey = toY(st.enemy.y);
-
-				// Pilot weapon optimal ring around pilot ship
 				const optKM = (this.sim && this.sim.offense && this.sim.offense.optimal_range_km) || 0;
 				if (optKM > 0) {
 					ctx.save();
-					ctx.strokeStyle = 'rgba(52, 211, 153, 0.28)';
+					ctx.strokeStyle = 'rgba(52, 211, 153, 0.25)';
 					ctx.setLineDash([4, 4]);
 					ctx.lineWidth = 1.2;
 					ctx.beginPath();
@@ -2429,33 +2688,41 @@
 					ctx.restore();
 				}
 
-				// Motion trails
+				// Trails
 				const drawTrail = (pts, color) => {
-					if (pts.length < 2) return;
+					if (!pts || pts.length < 2) return;
 					ctx.save();
 					ctx.strokeStyle = color;
-					ctx.lineWidth = 1.6;
+					ctx.lineWidth = 1.5;
 					ctx.beginPath();
 					pts.forEach((pt, idx) => {
 						const tx = toX(pt.x), ty = toY(pt.y);
-						if (idx === 0) ctx.moveTo(tx, ty);
-						else ctx.lineTo(tx, ty);
+						if (idx === 0) ctx.moveTo(tx, ty); else ctx.lineTo(tx, ty);
 					});
 					ctx.stroke();
 					ctx.restore();
 				};
-				drawTrail(this.liveTrailPilot, 'rgba(56, 189, 248, 0.38)');
-				drawTrail(this.liveTrailEnemy, 'rgba(244, 63, 94, 0.38)');
+				drawTrail(this.liveTrailPilot, 'rgba(56, 189, 248, 0.42)');
+				for (const en of (st.enemies || [])) {
+					if (en.alive) drawTrail(en.trail, 'rgba(244, 63, 94, 0.30)');
+				}
 
-				// Engagement range line
-				ctx.save();
-				ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-				ctx.setLineDash([3, 4]);
-				ctx.beginPath();
-				ctx.moveTo(px, py);
-				ctx.lineTo(ex, ey);
-				ctx.stroke();
-				ctx.restore();
+				// Range line to locked primary target
+				const target = this.getLivePrimaryEnemy();
+				if (target && target.alive) {
+					const tx = toX(target.x), ty = toY(target.y);
+					ctx.save();
+					ctx.strokeStyle = 'rgba(251, 191, 36, 0.40)';
+					ctx.setLineDash([3, 4]);
+					ctx.beginPath();
+					ctx.moveTo(px, py); ctx.lineTo(tx, ty);
+					ctx.stroke();
+					ctx.restore();
+					ctx.fillStyle = 'rgba(251, 191, 36, 0.92)';
+					ctx.font = 'bold 10px monospace';
+					ctx.textAlign = 'center';
+					ctx.fillText(st.distKM + ' km', (px + tx) / 2, (py + ty) / 2 - 6);
+				}
 
 				// Weapon beams / missile tracers
 				for (const b of this.liveBeams) {
@@ -2463,71 +2730,102 @@
 					ctx.save();
 					ctx.globalAlpha = alpha;
 					ctx.strokeStyle = b.color;
-					ctx.lineWidth = 2.4;
+					ctx.lineWidth = 2.2;
 					ctx.beginPath();
-					if (b.from === 'pilot') {
-						ctx.moveTo(px, py); ctx.lineTo(ex, ey);
-					} else {
-						ctx.moveTo(ex, ey); ctx.lineTo(px, py);
-					}
+					ctx.moveTo(toX(b.x1), toY(b.y1));
+					ctx.lineTo(toX(b.x2), toY(b.y2));
 					ctx.stroke();
 					ctx.restore();
 				}
 
 				// Ship chevron helper
-				const drawShip = (x, y, heading, fill, glow, label) => {
+				const drawShip = (x, y, heading, fill, glow, label, isLocked, hpFrac) => {
+					if (isLocked) {
+						// Crisp EVE gold target-lock reticle brackets
+						ctx.save();
+						ctx.strokeStyle = '#fbbf24';
+						ctx.lineWidth = 1.6;
+						ctx.setLineDash([5, 3]);
+						ctx.beginPath();
+						ctx.arc(x, y, 16, 0, Math.PI * 2);
+						ctx.stroke();
+						ctx.restore();
+					}
 					ctx.save();
 					ctx.translate(x, y);
 					ctx.rotate(heading);
 					ctx.shadowColor = glow;
-					ctx.shadowBlur = 12;
+					ctx.shadowBlur = 11;
 					ctx.fillStyle = fill;
 					ctx.beginPath();
-					ctx.moveTo(10, 0);
-					ctx.lineTo(-7, -6);
-					ctx.lineTo(-4, 0);
-					ctx.lineTo(-7, 6);
+					ctx.moveTo(10, 0); ctx.lineTo(-7, -6); ctx.lineTo(-4, 0); ctx.lineTo(-7, 6);
 					ctx.closePath();
 					ctx.fill();
 					ctx.restore();
 
-					ctx.fillStyle = '#e2e8f0';
-					ctx.font = 'bold 10px monospace';
-					ctx.fillText(label, x + 12, y - 8);
+					// Mini HP bar above enemy ships
+					if (hpFrac !== null) {
+						ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+						ctx.fillRect(x - 16, y - 22, 32, 3.5);
+						ctx.fillStyle = isLocked ? '#fbbf24' : '#fb7185';
+						ctx.fillRect(x - 16, y - 22, 32 * Math.max(0, Math.min(1, hpFrac)), 3.5);
+					}
+
+					ctx.fillStyle = isLocked ? '#fde68a' : '#e2e8f0';
+					ctx.font = 'bold 9.5px monospace';
+					ctx.textAlign = 'left';
+					ctx.fillText(label, x + 13, y - 6);
 				};
-				drawShip(px, py, st.pilot.heading, '#38bdf8', 'rgba(56,189,248,0.8)', 'YOU');
-				drawShip(ex, ey, st.enemy.heading, '#fb7185', 'rgba(244,63,94,0.8)', 'HOSTILE');
+
+				drawShip(px, py, st.pilot.heading, '#38bdf8', 'rgba(56,189,248,0.8)', 'YOU', false, null);
+				for (const en of (st.enemies || [])) {
+					if (!en.alive) continue;
+					drawShip(
+						toX(en.x), toY(en.y), en.heading,
+						en.id === st.targetId ? '#f43f5e' : '#fb7185',
+						'rgba(244,63,94,0.8)',
+						en.name,
+						en.id === st.targetId,
+						en.hp / Math.max(1, en.maxHP)
+					);
+				}
 
 				// Floating combat text
 				for (const f of this.liveFloaters) {
-					const bx = f.target === 'enemy' ? ex : px;
-					const by = (f.target === 'enemy' ? ey : py) - 14 + f.dy;
 					ctx.save();
 					ctx.globalAlpha = Math.min(1, f.life);
 					ctx.fillStyle = f.color;
 					ctx.font = 'bold 11px monospace';
 					ctx.textAlign = 'center';
-					ctx.fillText(f.text, bx, by);
+					ctx.fillText(f.text, toX(f.x), toY(f.y) - 18 + f.dy);
 					ctx.restore();
 				}
 
-				// Distance midpoint badge
-				ctx.fillStyle = 'rgba(251, 191, 36, 0.9)';
-				ctx.font = 'bold 10px monospace';
-				ctx.textAlign = 'center';
-				ctx.fillText(st.distKM + ' km', (px + ex) / 2, (py + ey) / 2 - 6);
+				// Wave Transition Flash Banner
+				if (this.liveBannerLife > 0 && this.liveBannerText) {
+					ctx.save();
+					ctx.globalAlpha = Math.min(1, this.liveBannerLife);
+					ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+					ctx.fillRect(0, 14, w, 32);
+					ctx.fillStyle = '#fbbf24';
+					ctx.font = 'bold 13px monospace';
+					ctx.textAlign = 'center';
+					ctx.fillText(this.liveBannerText, w / 2, 35);
+					ctx.restore();
+				}
 
 				// Victory / Defeat overlay banner
 				if (this.liveFinished) {
-					ctx.fillStyle = 'rgba(9, 13, 28, 0.72)';
-					ctx.fillRect(0, h / 2 - 28, w, 56);
+					ctx.fillStyle = 'rgba(9, 13, 28, 0.75)';
+					ctx.fillRect(0, h / 2 - 30, w, 60);
 					ctx.fillStyle = this.liveOutcome === 'VICTORY' ? '#34d399' : '#fb7185';
-					ctx.font = 'bold 18px monospace';
+					ctx.font = 'bold 17px monospace';
 					ctx.textAlign = 'center';
+					const winLabel = this.liveMode === 'wave'
+						? ('SITE CLEARED IN ' + this.liveElapsedSec + 's!' + (st.bountyISK > 0 ? (' (+' + this.formatISK(st.bountyISK) + ')') : ''))
+						: ('TARGET DESTROYED IN ' + this.liveElapsedSec + 's!');
 					ctx.fillText(
-						this.liveOutcome === 'VICTORY'
-							? 'TARGET DESTROYED IN ' + this.liveElapsedSec + 's!'
-							: 'SHIP DESTROYED AT ' + this.liveElapsedSec + 's',
+						this.liveOutcome === 'VICTORY' ? winLabel : ('SHIP DESTROYED AT ' + this.liveElapsedSec + 's'),
 						w / 2,
 						h / 2 + 6
 					);

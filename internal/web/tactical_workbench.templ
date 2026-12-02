@@ -956,46 +956,46 @@ templ TacticalPage(data *service.TacticalViewData) {
 
 						<!-- CARD 3: MULTI-ENEMY PvE WAVE, ABYSSAL & HIGH-SEC CONCORD GANK SIMULATOR -->
 						<div class="tactical-panel flex flex-col rounded-2xl p-4">
-							<div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+							<div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-700/60">
 								<div>
 									<h3 class="text-xs font-bold uppercase tracking-wider text-emerald-300">PvE Wave, Abyssal &amp; High-Sec CONCORD Gank Simulator</h3>
 									<p class="text-[11px] text-slate-300">Test multi-ship rooms with Target Priority or verify if your hull survives High-Sec gankers until CONCORD arrives.</p>
 								</div>
-								<div class="flex items-center rounded-lg border border-slate-700/80 bg-slate-950/80 p-0.5 text-[10.5px] font-semibold">
+								<div class="flex items-center rounded-lg border border-slate-700/80 bg-slate-950/80 p-0.5 text-[11px] font-semibold shrink-0">
 									<button
 										type="button"
 										@click="waveTab = 'wave'; if (!waveResult) runWaveSim()"
-										:class="waveTab === 'wave' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'"
-										class="rounded-md px-2.5 py-1 transition cursor-pointer"
+										:class="waveTab === 'wave' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'"
+										class="rounded-md px-3 py-1 transition cursor-pointer"
 									>Multi-Enemy Wave</button>
 									<button
 										type="button"
 										@click="waveTab = 'gank'; if (!gankResult) runGankSim()"
-										:class="waveTab === 'gank' ? 'bg-rose-600 text-white' : 'text-slate-300 hover:text-white'"
-										class="rounded-md px-2.5 py-1 transition cursor-pointer"
+										:class="waveTab === 'gank' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'"
+										class="rounded-md px-3 py-1 transition cursor-pointer"
 									>High-Sec CONCORD Gank</button>
 								</div>
 							</div>
 
 							<!-- SUB-TAB A: MULTI-WAVE CURATED PvE SITES + CUSTOM MULTI-WAVE BUILDER (SAVE TO DB) -->
 							<div x-show="waveTab === 'wave'" class="space-y-3">
-								<!-- Mode Switch: Curated & Saved Sites vs Custom Multi-Wave Builder -->
-								<div class="flex flex-wrap items-center justify-between gap-2">
-									<div class="flex items-center gap-1 rounded-lg border border-slate-700/70 bg-slate-950/70 p-0.5 text-[10.5px] font-semibold">
+								<!-- Clean Underline Sub-Tabs: Curated & Saved Sites vs Custom Multi-Wave Builder -->
+								<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800">
+									<div class="flex items-center gap-4 text-xs font-semibold">
 										<button
 											type="button"
 											@click="waveMode = 'curated'; runWaveSim()"
-											:class="waveMode === 'curated' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'"
-											class="rounded-md px-2.5 py-1 cursor-pointer transition"
+											:class="waveMode === 'curated' ? 'border-emerald-400 text-emerald-200' : 'border-transparent text-slate-400 hover:text-slate-200'"
+											class="border-b-2 pb-2 -mb-px cursor-pointer transition"
 										>Curated &amp; Saved Sites</button>
 										<button
 											type="button"
 											@click="waveMode = 'custom_npc'; if (npcResults.length === 0) fetchNPCs()"
-											:class="waveMode === 'custom_npc' ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'"
-											class="rounded-md px-2.5 py-1 cursor-pointer transition"
+											:class="waveMode === 'custom_npc' ? 'border-violet-400 text-violet-200' : 'border-transparent text-slate-400 hover:text-slate-200'"
+											class="border-b-2 pb-2 -mb-px cursor-pointer transition"
 										>Custom Multi-Wave Builder</button>
 									</div>
-									<span class="text-[10px] font-mono text-violet-300/90">Real CCP Dogma NPC Stats (Cached in PostgreSQL)</span>
+									<span class="pb-1.5 text-[10px] font-mono text-violet-300/85">Real CCP Dogma NPC Stats (Cached in PostgreSQL)</span>
 								</div>
 
 								<!-- Mode 1: 10 Curated Multi-Wave Sites + User's Saved Custom Sites -->
@@ -1130,19 +1130,36 @@ templ TacticalPage(data *service.TacticalViewData) {
 									</div>
 								</div>
 
-								<div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
-									<div class="flex items-center gap-1.5">
-										<span class="text-slate-400">Priority:</span>
-										<select x-model="wavePriority" @change="runWaveSim()" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 focus:outline-none">
-											<option value="ewar_first">Kill Tacklers / EWAR First</option>
-											<option value="smallest_first">Smallest → Largest</option>
-											<option value="boss_first">Focus Boss / Highest DPS First</option>
-										</select>
+								<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-[11px] font-mono">
+									<div class="flex flex-wrap items-center gap-3">
+										<div class="flex items-center gap-1.5">
+											<span class="text-slate-400">Priority:</span>
+											<select x-model="wavePriority" @change="runWaveSim()" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 focus:outline-none">
+												<option value="ewar_first">Kill Tacklers / EWAR First</option>
+												<option value="smallest_first">Smallest → Largest</option>
+												<option value="boss_first">Focus Boss / Highest DPS First</option>
+											</select>
+										</div>
+										<div class="flex items-center gap-2">
+											<span class="text-slate-400">Orbit Range:</span>
+											<input type="range" min="5" max="45" x-model.number="waveRangeKM" @change="runWaveSim()" class="w-24 accent-emerald-400"/>
+											<span class="text-emerald-300 font-bold" x-text="waveRangeKM + ' km'"></span>
+										</div>
 									</div>
-									<div class="flex items-center gap-2 ml-auto">
-										<span class="text-slate-400">Orbit Range:</span>
-										<input type="range" min="5" max="45" x-model.number="waveRangeKM" @change="runWaveSim()" class="w-24 accent-emerald-400"/>
-										<span class="text-emerald-300 font-bold" x-text="waveRangeKM + ' km'"></span>
+									<div class="flex flex-wrap items-center gap-2">
+										<button
+											type="button"
+											@click="runWaveSim()"
+											:disabled="waveRunning"
+											class="rounded-lg border border-emerald-400/55 bg-emerald-500/20 px-3 py-1.5 text-xs font-sans font-bold text-emerald-100 hover:bg-emerald-500/35 cursor-pointer transition disabled:opacity-50"
+										>
+											<span x-text="waveRunning ? 'Simulating...' : 'Run Simulation'"></span>
+										</button>
+										<button
+											type="button"
+											@click="openLiveWaveModal()"
+											class="rounded-lg border border-sky-400/65 bg-sky-500/25 px-3.5 py-1.5 text-xs font-sans font-bold text-sky-100 hover:bg-sky-500/40 cursor-pointer transition shadow-[0_0_12px_rgba(56,189,248,0.22)]"
+										>▶ Fight Wave Live</button>
 									</div>
 								</div>
 
@@ -1198,32 +1215,42 @@ templ TacticalPage(data *service.TacticalViewData) {
 
 							<!-- SUB-TAB B: HIGH-SEC CONCORD GANK SURVIVAL -->
 							<div x-show="waveTab === 'gank'" class="space-y-3">
-								<div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
-									<div class="flex items-center gap-1">
-										<span class="text-slate-400 mr-1">Sec Status:</span>
-										<template x-for="sec in [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]" :key="'sec-' + sec">
-											<button
-												type="button"
-												@click="gankSec = sec; runGankSim()"
-												:class="Number(gankSec) === sec ? 'border-amber-400 bg-amber-500/25 text-white' : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500'"
-												class="rounded-md border px-2 py-0.5 font-bold cursor-pointer transition"
-												x-text="sec.toFixed(1)"
-											></button>
-										</template>
+								<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-[11px] font-mono">
+									<div class="flex flex-wrap items-center gap-3">
+										<div class="flex items-center gap-1">
+											<span class="text-slate-400 mr-1">Sec Status:</span>
+											<template x-for="sec in [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]" :key="'sec-' + sec">
+												<button
+													type="button"
+													@click="gankSec = sec; runGankSim()"
+													:class="Number(gankSec) === sec ? 'border-amber-400 bg-amber-500/25 text-white' : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500'"
+													class="rounded-md border px-2 py-0.5 font-bold cursor-pointer transition"
+													x-text="sec.toFixed(1)"
+												></button>
+											</template>
+										</div>
+										<div class="flex items-center gap-1.5">
+											<span class="text-slate-400">Ganker:</span>
+											<select x-model="gankType" @change="runGankSim()" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 focus:outline-none">
+												<option value="catalyst">Catalyst (Void Blaster)</option>
+												<option value="thrasher">Thrasher (Autocannon)</option>
+												<option value="tornado">Tornado (1400mm Alpha)</option>
+											</select>
+										</div>
+										<div class="flex items-center gap-2">
+											<span class="text-slate-400">Attackers:</span>
+											<input type="range" min="1" max="10" x-model.number="gankCount" @change="runGankSim()" class="w-24 accent-rose-400"/>
+											<span class="text-rose-300 font-bold" x-text="'×' + gankCount"></span>
+										</div>
 									</div>
-									<div class="flex items-center gap-1.5">
-										<span class="text-slate-400">Ganker:</span>
-										<select x-model="gankType" @change="runGankSim()" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 focus:outline-none">
-											<option value="catalyst">Catalyst (Void Blaster)</option>
-											<option value="thrasher">Thrasher (Autocannon)</option>
-											<option value="tornado">Tornado (1400mm Alpha)</option>
-										</select>
-									</div>
-									<div class="flex items-center gap-2 ml-auto">
-										<span class="text-slate-400">Attackers:</span>
-										<input type="range" min="1" max="10" x-model.number="gankCount" @change="runGankSim()" class="w-24 accent-rose-400"/>
-										<span class="text-rose-300 font-bold" x-text="'×' + gankCount"></span>
-									</div>
+									<button
+										type="button"
+										@click="runGankSim()"
+										:disabled="gankRunning"
+										class="rounded-lg border border-rose-400/55 bg-rose-500/20 px-3 py-1.5 text-xs font-sans font-bold text-rose-100 hover:bg-rose-500/35 cursor-pointer transition disabled:opacity-50"
+									>
+										<span x-text="gankRunning ? 'Simulating...' : 'Run Simulation'"></span>
+									</button>
 								</div>
 
 								<div x-show="gankResult" class="rounded-xl border border-slate-700/70 bg-slate-950/75 p-3 space-y-3">
@@ -2135,11 +2162,17 @@ templ TacticalPage(data *service.TacticalViewData) {
 						<div class="flex flex-wrap items-center gap-2">
 							<h3 class="text-sm font-bold uppercase tracking-wider text-sky-300">Real-Time 60 fps Live Flight &amp; Combat Sandbox</h3>
 							<span class="rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-mono text-sky-200" x-text="'t = ' + liveElapsedSec + 's'"></span>
+							<span
+								x-show="liveMode === 'wave' && liveState"
+								class="rounded border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10.5px] font-mono font-bold text-amber-100"
+								x-text="liveState ? ('Wave ' + liveState.waveNum + '/' + liveState.totalWaves + ' • ' + liveState.siteName) : ''"
+							></span>
 							<span x-show="liveState && liveState.scrammedNow" class="rounded border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-mono font-bold text-rose-200 animate-pulse">MWD SCRAMMED</span>
 						</div>
 						<div class="flex flex-wrap items-center gap-1.5">
-							<!-- Expanded Opponent Switcher: Presets + Saved/Doctrine Fits + Real CCP SDE NPCs -->
+							<!-- Expanded Opponent Switcher (1v1 Mode): Presets + Saved/Doctrine Fits + Real CCP SDE NPCs -->
 							<select
+								x-show="liveMode !== 'wave'"
 								aria-label="Live Opponent"
 								:value="liveOpponentSelect"
 								@change="selectLiveOpponent($event.target.value)"
@@ -2194,7 +2227,7 @@ templ TacticalPage(data *service.TacticalViewData) {
 
 					<!-- Widescreen 60 fps Live Tactical Flight Canvas -->
 					<div class="mt-3 flex-1 min-h-0 w-full overflow-hidden rounded-xl border border-sky-500/35 bg-slate-950/95">
-						<canvas x-ref="liveArenaCanvas" class="h-full w-full block"></canvas>
+						<canvas x-ref="liveArenaCanvas" @click="handleLiveCanvasClick($event)" class="h-full w-full block cursor-crosshair"></canvas>
 					</div>
 
 					<!-- Bottom Tactical Helm, Module Rack & Live Telemetry Dock -->
@@ -2249,11 +2282,35 @@ templ TacticalPage(data *service.TacticalViewData) {
 									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition disabled:opacity-40"
 									x-text="liveBurnedOut ? 'Burned Out' : ('🔥 Heat ' + Math.round(liveHeatPct) + '%')"
 								></button>
-								<span class="mx-1 text-slate-600">|</span>
-								<label class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyWeb" class="accent-sky-400"/><span>E-Web</span></label>
-								<label class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyScram" class="accent-amber-400"/><span>E-Scram</span></label>
-								<label class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyNeut" class="accent-rose-400"/><span>E-Neut</span></label>
+								<span x-show="liveMode !== 'wave'" class="mx-1 text-slate-600">|</span>
+								<label x-show="liveMode !== 'wave'" class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyWeb" class="accent-sky-400"/><span>E-Web</span></label>
+								<label x-show="liveMode !== 'wave'" class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyScram" class="accent-amber-400"/><span>E-Scram</span></label>
+								<label x-show="liveMode !== 'wave'" class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyNeut" class="accent-rose-400"/><span>E-Neut</span></label>
 							</div>
+						</div>
+
+						<!-- Live Wave Target Roster Strip (Click pill or ship on canvas to lock primary target) -->
+						<div
+							x-show="liveMode === 'wave' && liveState && liveState.enemies && liveState.enemies.length > 0"
+							class="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-400/30 bg-slate-950/85 px-2.5 py-1.5 text-[10.5px] font-mono"
+						>
+							<span class="text-[10px] uppercase tracking-wider text-amber-300/90 mr-1">Targets (click to lock):</span>
+							<template x-for="en in (liveState ? liveState.enemies : [])" :key="en.id">
+								<button
+									type="button"
+									@click="lockLiveEnemy(en.id)"
+									:disabled="!en.alive"
+									:class="!en.alive ? 'border-slate-800 bg-slate-900/40 text-slate-500 line-through opacity-50 cursor-default' : (liveState && liveState.targetId === en.id ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_8px_rgba(251,191,36,0.3)] cursor-pointer' : 'border-rose-500/40 bg-rose-500/10 text-rose-200 hover:border-amber-400/60 cursor-pointer')"
+									class="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 transition"
+								>
+									<span x-text="!en.alive ? '✕' : (liveState && liveState.targetId === en.id ? '◎' : '•')"></span>
+									<span class="max-w-[140px] truncate font-semibold" x-text="en.name"></span>
+									<span class="text-[10px] opacity-85" x-text="en.alive ? (Math.round(en.hp / Math.max(1, en.maxHP) * 100) + '%') : '0%'"></span>
+									<span x-show="en.alive && en.hasScram" class="rounded bg-rose-500/30 px-1 text-[9px] text-rose-200">SCRAM</span>
+									<span x-show="en.alive && en.hasWeb" class="rounded bg-sky-500/30 px-1 text-[9px] text-sky-200">WEB</span>
+									<span x-show="en.alive && en.neutGJs > 0" class="rounded bg-violet-500/30 px-1 text-[9px] text-violet-200">NEUT</span>
+								</button>
+							</template>
 						</div>
 
 						<!-- Live Telemetry & Real-Time Shield/Armor/Hull/Cap/Enemy Bars -->
@@ -2262,7 +2319,19 @@ templ TacticalPage(data *service.TacticalViewData) {
 								<span>Range: <strong class="text-amber-300" x-text="(liveState ? liveState.distKM : 0) + ' km'"></strong></span>
 								<span>Transversal: <strong class="text-sky-300" x-text="(liveState ? liveState.transversalMS : 0) + ' m/s'"></strong></span>
 								<span>Angular: <strong class="text-violet-300" x-text="(liveState ? liveState.angularRadS : 0) + ' rad/s'"></strong></span>
-								<span>You: <strong class="text-emerald-300" x-text="(liveState ? liveState.pilotAppliedDPS : 0) + ' DPS'"></strong></span>
+								<span class="inline-flex items-center gap-1.5">
+									<span>You: <strong class="text-emerald-300" x-text="(liveState ? liveState.pilotAppliedDPS : 0) + ' DPS'"></strong></span>
+									<span
+										x-show="liveState && liveState.pilotFireStatus === 'OK'"
+										class="text-[10px] text-slate-400"
+										x-text="liveState ? ('(Hit ' + liveState.pilotHitPct + '%)') : ''"
+									></span>
+									<span
+										x-show="liveState && liveState.pilotFireStatus && liveState.pilotFireStatus !== 'OK'"
+										class="rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-200"
+										x-text="liveState ? liveState.pilotFireStatus : ''"
+									></span>
+								</span>
 								<span>Hostile: <strong class="text-rose-300" x-text="(liveState ? liveState.enemyAppliedDPS : 0) + ' DPS'"></strong></span>
 							</div>
 

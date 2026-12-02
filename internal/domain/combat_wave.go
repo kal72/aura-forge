@@ -597,6 +597,7 @@ type WaveSimulationResult struct {
 	FitCostISK      float64             `json:"fit_cost_isk"`
 	RiskRewardNote  string              `json:"risk_reward_note"`
 	WaveBreakdown   []WaveStageSummary  `json:"wave_breakdown,omitempty"`
+	ResolvedWaves   [][]WaveEnemySpec   `json:"resolved_waves,omitempty"`
 	KillLog         []WaveKillEntry     `json:"kill_log"`
 	Points          []WaveTimelinePoint `json:"points"`
 }
@@ -1066,6 +1067,7 @@ func SimulateMultiWaveSite(sim *FitSimulationResult, req WaveSimRequest, siteNam
 		FitCostISK:      sim.TotalFitCostISK,
 		RiskRewardNote:  riskNote,
 		WaveBreakdown:   waveBreakdown,
+		ResolvedWaves:   resolvedWaves,
 		KillLog:         killLog,
 		Points:          points,
 	}
