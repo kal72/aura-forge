@@ -958,12 +958,138 @@
 				this.runSimulate();
 			},
 
+			attachIconDragGhost(e, slotKind, typeID) {
+				if (!e || !e.dataTransfer || typeof e.dataTransfer.setDragImage !== 'function') return;
+
+				const palettes = {
+					high:   { border: '#fb7185', glow: 'rgba(244, 63, 94, 0.48)',  ring: 'rgba(251, 113, 133, 0.8)' },
+					mid:    { border: '#38bdf8', glow: 'rgba(56, 189, 248, 0.48)', ring: 'rgba(56, 189, 248, 0.8)' },
+					low:    { border: '#fbbf24', glow: 'rgba(251, 191, 36, 0.48)', ring: 'rgba(251, 191, 36, 0.8)' },
+					rig:    { border: '#a78bfa', glow: 'rgba(167, 139, 250, 0.48)', ring: 'rgba(167, 139, 250, 0.8)' },
+					drone:  { border: '#34d399', glow: 'rgba(52, 211, 153, 0.48)', ring: 'rgba(52, 211, 153, 0.8)' },
+					charge: { border: '#f59e0b', glow: 'rgba(245, 158, 11, 0.48)', ring: 'rgba(251, 191, 36, 0.85)' }
+				};
+				const pal = palettes[(slotKind || '').toLowerCase()] || palettes.low;
+
+				const srcImg = e.currentTarget && typeof e.currentTarget.querySelector === 'function'
+					? e.currentTarget.querySelector('img')
+					: null;
+
+				const size = 64;
+				const cx = size / 2;
+				const cy = size / 2;
+				const canvas = document.createElement('canvas');
+				canvas.width = size;
+				canvas.height = size;
+				canvas.style.cssText = 'position:fixed;left:0;top:0;width:64px;height:64px;pointer-events:none;z-index:-1;';
+
+				const ctx = canvas.getContext('2d');
+				if (!ctx) return;
+
+				const roundRectPath = (x, y, w, h, r) => {
+					ctx.beginPath();
+					ctx.moveTo(x + r, y);
+					ctx.lineTo(x + w - r, y);
+					ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+					ctx.lineTo(x + w, y + h - r);
+					ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+					ctx.lineTo(x + r, y + h);
+					ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+					ctx.lineTo(x, y + r);
+					ctx.quadraticCurveTo(x, y, x + r, y);
+					ctx.closePath();
+				};
+
+				// 1. Soft radial orbital aura glow
+				const aura = ctx.createRadialGradient(cx, cy, 12, cx, cy, 31);
+				aura.addColorStop(0, pal.glow);
+				aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+				ctx.fillStyle = aura;
+				ctx.fillRect(0, 0, size, size);
+
+				// 2. Dashed orbital targeting ring
+				ctx.save();
+				ctx.strokeStyle = pal.ring;
+				ctx.lineWidth = 1.25;
+				ctx.setLineDash([6, 4]);
+				ctx.beginPath();
+				ctx.arc(cx, cy, 27.5, 0, Math.PI * 2);
+				ctx.stroke();
+				ctx.restore();
+
+				// 3. Cardinal tactical reticle ticks (N/S/E/W)
+				ctx.save();
+				ctx.strokeStyle = pal.border;
+				ctx.lineWidth = 1.6;
+				ctx.lineCap = 'round';
+				ctx.beginPath();
+				ctx.moveTo(cx, 1.5); ctx.lineTo(cx, 6);
+				ctx.moveTo(cx, size - 6); ctx.lineTo(cx, size - 1.5);
+				ctx.moveTo(1.5, cy); ctx.lineTo(6, cy);
+				ctx.moveTo(size - 6, cy); ctx.lineTo(size - 1.5, cy);
+				ctx.stroke();
+				ctx.restore();
+
+				// 4. Deep orbital glass squircle container
+				const boxX = 10, boxY = 10, boxS = 44, boxR = 11;
+				const bgGrad = ctx.createRadialGradient(22, 18, 2, cx, cy, 30);
+				bgGrad.addColorStop(0, 'rgba(30, 41, 59, 0.96)');
+				bgGrad.addColorStop(1, 'rgba(9, 13, 28, 0.98)');
+				roundRectPath(boxX, boxY, boxS, boxS, boxR);
+				ctx.fillStyle = bgGrad;
+				ctx.fill();
+
+				// 5. Synchronous blit of the already-decoded module icon
+				ctx.save();
+				roundRectPath(boxX + 2, boxY + 2, boxS - 4, boxS - 4, boxR - 2);
+				ctx.clip();
+				if (srcImg && srcImg.complete && srcImg.naturalWidth > 0) {
+					ctx.drawImage(srcImg, 13, 13, 38, 38);
+				} else {
+					// Geometric fallback if icon is still loading
+					ctx.strokeStyle = pal.border;
+					ctx.lineWidth = 1.5;
+					ctx.beginPath();
+					ctx.moveTo(cx, 20);
+					ctx.lineTo(44, cy);
+					ctx.lineTo(cx, 44);
+					ctx.lineTo(20, cy);
+					ctx.closePath();
+					ctx.stroke();
+				}
+				ctx.restore();
+
+				// 6. Top inner glass highlight + crisp slot-colored border
+				ctx.save();
+				roundRectPath(boxX + 0.75, boxY + 0.75, boxS - 1.5, boxS - 1.5, boxR - 0.5);
+				ctx.strokeStyle = pal.border;
+				ctx.lineWidth = 1.5;
+				ctx.stroke();
+				ctx.beginPath();
+				ctx.moveTo(boxX + boxR, boxY + 1.5);
+				ctx.lineTo(boxX + boxS - boxR, boxY + 1.5);
+				ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+				ctx.lineWidth = 1;
+				ctx.stroke();
+				ctx.restore();
+
+				document.body.appendChild(canvas);
+				e.dataTransfer.setDragImage(canvas, cx, cy);
+
+				requestAnimationFrame(() => {
+					setTimeout(() => {
+						if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+					}, 0);
+				});
+			},
+
 			onDragStartModule(item, e) {
 				this.draggingModule = item;
 				this.draggingFromSlot = null;
 				if (e && e.dataTransfer) {
 					e.dataTransfer.effectAllowed = 'copy';
 					e.dataTransfer.setData('text/plain', String(item.type_id));
+					this.attachIconDragGhost(e, item.slot_kind || this.activeSlotFilter, item.type_id);
 				}
 			},
 
@@ -974,6 +1100,7 @@
 				if (e && e.dataTransfer) {
 					e.dataTransfer.effectAllowed = 'move';
 					e.dataTransfer.setData('text/plain', slot.key);
+					this.attachIconDragGhost(e, slot.kind, slot.module.type_id);
 				}
 			},
 

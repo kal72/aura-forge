@@ -259,11 +259,12 @@ templ TacticalPage(data *service.TacticalViewData) {
 									@dragstart="clearGhostPreview(); onDragStartModule(mod, $event)"
 									@dragend="draggingModule = null; dragOverSlotKey = ''"
 									:title="mod.name + ' (' + mod.group_name + ') — Double-click or drag to fit'"
+									:class="draggingModule && draggingModule.type_id === mod.type_id ? 'opacity-45 border-amber-400/70 scale-[0.98]' : ''"
 									class="group flex flex-col gap-1.5 rounded-xl border border-slate-700/60 bg-slate-950/55 p-2 hover:border-amber-400/55 hover:bg-slate-900/85 transition cursor-grab active:cursor-grabbing"
 								>
 									<!-- Row 1: Icon + Full Unclipped Module Name -->
 									<div class="flex items-start gap-2.5">
-										<img :src="itemIconURL(mod.type_id)" :alt="mod.name" class="mt-0.5 h-7 w-7 shrink-0 rounded-lg border border-slate-700/80 bg-slate-900 object-contain"/>
+										<img draggable="false" :src="itemIconURL(mod.type_id)" :alt="mod.name" class="mt-0.5 h-7 w-7 shrink-0 rounded-lg border border-slate-700/80 bg-slate-900 object-contain"/>
 										<div class="min-w-0 flex-1 text-xs font-semibold leading-snug text-white group-hover:text-amber-200 break-words" x-text="mod.name"></div>
 									</div>
 									<!-- Row 2: Group Name (left) + Show Info & Fit/Load Actions (right) -->
