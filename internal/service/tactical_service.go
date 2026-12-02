@@ -213,6 +213,61 @@ func (s *CopilotService) GetTacticalViewData(ctx context.Context) *TacticalViewD
 	}
 }
 
+// TacticalNPCSearcher is an optional SDE store interface for searching imported CCP combat NPC entities.
+type TacticalNPCSearcher interface {
+	SearchTacticalNPCs(ctx context.Context, faction, query string, limit int) ([]domain.SDEType, error)
+}
+
+// SearchTacticalNPCs queries local imported CCP SDE NPC Entities (0 ESI calls) and merges with curated
+// official CCP NPC TypeIDs so Sansha, Guristas, Serpentis, Angel, Blood Raiders, and Triglavian NPCs
+// are always searchable even before re-importing the SDE ZIP.
+func (s *CopilotService) SearchTacticalNPCs(ctx context.Context, faction, query string, limit int) []domain.NPCCatalogItem {
+	if limit <= 0 || limit > 80 {
+		limit = 36
+	}
+	seen := make(map[int32]bool, limit)
+	out := make([]domain.NPCCatalogItem, 0, limit)
+
+	if searcher, ok := s.sde.(TacticalNPCSearcher); ok && searcher != nil {
+		if rows, err := searcher.SearchTacticalNPCs(ctx, faction, query, limit); err == nil {
+			for _, r := range rows {
+				if seen[r.TypeID] {
+					continue
+				}
+				seen[r.TypeID] = true
+				cls, fac := domain.InferNPCClassAndFaction(r.Name, r.GroupName)
+				out = append(out, domain.NPCCatalogItem{
+					TypeID:    r.TypeID,
+					Name:      r.Name,
+					GroupName: r.GroupName,
+					Faction:   fac,
+					Class:     cls,
+				})
+			}
+		}
+	}
+
+	facLow := strings.ToLower(strings.TrimSpace(faction))
+	qLow := strings.ToLower(strings.TrimSpace(query))
+	for _, item := range domain.BuiltInSDECombatNPCs() {
+		if len(out) >= limit {
+			break
+		}
+		if seen[item.TypeID] {
+			continue
+		}
+		if facLow != "" && facLow != "all" && !strings.Contains(strings.ToLower(item.Faction), facLow) {
+			continue
+		}
+		if qLow != "" && !strings.Contains(strings.ToLower(item.Name), qLow) && !strings.Contains(strings.ToLower(item.GroupName), qLow) && !strings.Contains(strings.ToLower(item.Faction), qLow) {
+			continue
+		}
+		seen[item.TypeID] = true
+		out = append(out, item)
+	}
+	return out
+}
+
 // SearchTacticalShips queries local SDE ship hulls (0 ESI calls) with built-in popular fallback.
 func (s *CopilotService) SearchTacticalShips(ctx context.Context, hullClass, query string, limit int) []domain.SDEType {
 	if searcher, ok := s.sde.(TacticalSDESearcher); ok && searcher != nil {

@@ -367,4 +367,26 @@ func TestWaveRoomAndHighSecConcordGank(t *testing.T) {
 	if inLock <= 0 || outLock != 0 {
 		t.Errorf("expected positive DPS inside 50km lock range (%.1f) and 0 outside lock range (%.1f)", inLock, outLock)
 	}
+
+	// 5. Real CCP SDE NPC Dogma conversion (Sansha Centum Fiend) + Custom Wave Simulation
+	sanshaSpec := &ItemSpecDetail{
+		TypeID:    16834,
+		Name:      "Centum Fiend",
+		GroupName: "Asteroid Sansha's Nation Cruiser",
+		Attributes: map[int32]float64{
+			263: 2400, 265: 1800, 9: 1500, // Shield/Armor/Hull HP
+			271: 0.5, 274: 0.6, 273: 0.7, 272: 0.8,
+			114: 45, 118: 35, 64: 2.0, 51: 3000, // EM/Th turret damage * 2 / 3s = 53.3 DPS
+			54: 18000, 158: 8000, 160: 0.05, 620: 125,
+			37: 230, 552: 140, 481: 115000, // 115k ISK official bounty
+		},
+	}
+	enemy, bounty := NPCSpecToWaveEnemy(sanshaSpec, 3)
+	if enemy.Class != "Cruiser" || bounty != 115000 || enemy.DPS < 50 || enemy.EHP < 5000 {
+		t.Errorf("unexpected Sansha NPC conversion: enemy=%+v bounty=%.0f", enemy, bounty)
+	}
+	customRes := SimulateWaveRoomWithCustomEnemies(cruiserSim, WaveSimRequest{RangeKM: 18, Priority: "ewar_first"}, []WaveEnemySpec{enemy}, bounty*3)
+	if customRes.Verdict != "CLEAR" || customRes.EstRewardISK != 345000 || customRes.TotalEnemies != 3 {
+		t.Errorf("unexpected custom SDE wave result: verdict=%s reward=%.0f total=%d", customRes.Verdict, customRes.EstRewardISK, customRes.TotalEnemies)
+	}
 }

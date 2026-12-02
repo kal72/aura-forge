@@ -974,6 +974,61 @@ func (r *SDERepo) GetTypeTraits(ctx context.Context, typeID int32) (*domain.Item
 	return &tr, nil
 }
 
+// SearchTacticalNPCs queries imported CCP SDE combat NPC ships (Category: NPC Entities / Entity)
+// with optional faction and name/group keyword filtering.
+func (r *SDERepo) SearchTacticalNPCs(ctx context.Context, faction, query string, limit int) ([]domain.SDEType, error) {
+	if limit <= 0 || limit > 80 {
+		limit = 40
+	}
+	faction = strings.ToLower(strings.TrimSpace(faction))
+	query = strings.TrimSpace(query)
+
+	factionClause := "TRUE"
+	switch faction {
+	case "sansha":
+		factionClause = "(LOWER(group_name) LIKE '%sansha%' OR LOWER(name) LIKE '%centi%' OR LOWER(name) LIKE '%centu%' OR LOWER(name) LIKE '%centa%')"
+	case "guristas":
+		factionClause = "(LOWER(group_name) LIKE '%guristas%' OR LOWER(name) LIKE '%pith%')"
+	case "serpentis":
+		factionClause = "(LOWER(group_name) LIKE '%serpentis%' OR LOWER(name) LIKE '%core%')"
+	case "angel":
+		factionClause = "(LOWER(group_name) LIKE '%angel%' OR LOWER(name) LIKE '%gist%')"
+	case "blood":
+		factionClause = "(LOWER(group_name) LIKE '%blood%' OR LOWER(name) LIKE '%corp%')"
+	case "triglavian":
+		factionClause = "(LOWER(group_name) LIKE '%triglavian%' OR LOWER(group_name) LIKE '%abyssal%' OR LOWER(name) LIKE '%damavik%' OR LOWER(name) LIKE '%kikimora%' OR LOWER(name) LIKE '%vedmak%')"
+	case "drone":
+		factionClause = "(LOWER(group_name) LIKE '%drone%')"
+	case "sleeper":
+		factionClause = "(LOWER(group_name) LIKE '%sleeper%' OR LOWER(group_name) LIKE '%drifter%')"
+	}
+
+	sqlStr := fmt.Sprintf(`
+		SELECT type_id, name, group_name, category, volume_m3, portion_size
+		FROM sde_types
+		WHERE LOWER(category) IN ('npc entities', 'entity')
+		  AND %s
+		  AND ($1 = '' OR LOWER(name) LIKE '%%' || LOWER($1) || '%%' OR LOWER(group_name) LIKE '%%' || LOWER($1) || '%%')
+		ORDER BY LENGTH(name) ASC, name ASC
+		LIMIT $2
+	`, factionClause)
+
+	rows, err := r.pool.Query(ctx, sqlStr, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]domain.SDEType, 0, limit)
+	for rows.Next() {
+		var t domain.SDEType
+		if err := rows.Scan(&t.TypeID, &t.Name, &t.GroupName, &t.Category, &t.VolumeM3, &t.PortionSize); err == nil {
+			out = append(out, t)
+		}
+	}
+	return out, rows.Err()
+}
+
 // SearchTacticalShips returns local SDE ship hulls filtered by hull class and search query (0 ESI calls).
 func (r *SDERepo) SearchTacticalShips(ctx context.Context, hullClass, query string, limit int) ([]domain.SDEType, error) {
 	if limit <= 0 || limit > 80 {

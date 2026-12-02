@@ -958,9 +958,29 @@ templ TacticalPage(data *service.TacticalViewData) {
 								</div>
 							</div>
 
-							<!-- SUB-TAB A: MULTI-ENEMY PvE / ABYSSAL WAVE -->
+							<!-- SUB-TAB A: MULTI-ENEMY PvE / ABYSSAL WAVE (PRESETS + REAL CCP SDE NPC BUILDER) -->
 							<div x-show="waveTab === 'wave'" class="space-y-3">
-								<div class="flex flex-wrap items-center gap-1.5">
+								<!-- Mode Switch: Preset Waves vs Custom Real CCP SDE NPCs -->
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<div class="flex items-center gap-1 rounded-lg border border-slate-700/70 bg-slate-950/70 p-0.5 text-[10.5px] font-semibold">
+										<button
+											type="button"
+											@click="waveMode = 'preset'; runWaveSim()"
+											:class="waveMode === 'preset' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'"
+											class="rounded-md px-2 py-1 cursor-pointer transition"
+										>Preset Rooms</button>
+										<button
+											type="button"
+											@click="waveMode = 'custom_npc'; if (npcResults.length === 0) fetchNPCs()"
+											:class="waveMode === 'custom_npc' ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'"
+											class="rounded-md px-2 py-1 cursor-pointer transition"
+										>Custom CCP SDE NPCs</button>
+									</div>
+									<span x-show="waveMode === 'custom_npc'" class="text-[10px] font-mono text-violet-300/90">Live CCP Dogma Stats + Official Bounty ISK</span>
+								</div>
+
+								<!-- Preset Scenario Chips -->
+								<div x-show="waveMode === 'preset'" class="flex flex-wrap items-center gap-1.5">
 									<template x-for="sc in waveScenarios" :key="sc.key">
 										<button
 											type="button"
@@ -970,6 +990,65 @@ templ TacticalPage(data *service.TacticalViewData) {
 											x-text="sc.name"
 										></button>
 									</template>
+								</div>
+
+								<!-- Custom Real CCP SDE NPC Wave Builder -->
+								<div x-show="waveMode === 'custom_npc'" class="rounded-xl border border-violet-400/30 bg-slate-950/70 p-3 space-y-2.5">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<template x-for="fac in [{k:'all',l:'All'},{k:'sansha',l:'Sansha'},{k:'guristas',l:'Guristas'},{k:'serpentis',l:'Serpentis'},{k:'angel',l:'Angel'},{k:'blood',l:'Blood Raiders'},{k:'triglavian',l:'Triglavian'}]" :key="'nf-' + fac.k">
+											<button
+												type="button"
+												@click="npcFactionFilter = fac.k; fetchNPCs()"
+												:class="npcFactionFilter === fac.k ? 'border-violet-400 bg-violet-500/25 text-white' : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'"
+												class="rounded-md border px-2 py-0.5 text-[10px] font-mono font-bold cursor-pointer transition"
+												x-text="fac.l"
+											></button>
+										</template>
+										<input
+											type="text"
+											x-model="npcSearchQuery"
+											@input.debounce.250ms="fetchNPCs()"
+											placeholder="Search real EVE NPC (e.g. Centum, Pith, Vedmak)..."
+											class="ml-auto min-w-[200px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
+										/>
+									</div>
+
+									<!-- Searchable Real NPC Results -->
+									<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto pr-1">
+										<template x-for="npc in npcResults" :key="'npc-' + npc.type_id">
+											<div class="flex items-center justify-between gap-2 rounded-lg border border-slate-700/60 bg-slate-900/75 px-2 py-1.5">
+												<div class="min-w-0">
+													<div class="truncate text-[11px] font-bold text-white" x-text="npc.name"></div>
+													<div class="truncate text-[9.5px] font-mono text-slate-400" x-text="npc.faction + ' • ' + npc.class"></div>
+												</div>
+												<button
+													type="button"
+													@click="addCustomWaveNPC(npc)"
+													class="shrink-0 rounded-md border border-violet-400/50 bg-violet-500/20 px-2 py-0.5 text-[10px] font-bold text-violet-200 hover:bg-violet-500/35 cursor-pointer transition"
+												>+ Add</button>
+											</div>
+										</template>
+									</div>
+
+									<!-- Selected Custom Wave Roster -->
+									<div class="pt-2 border-t border-slate-700/60 flex flex-wrap items-center justify-between gap-2">
+										<div class="flex flex-wrap items-center gap-1.5">
+											<span x-show="customWaveNPCs.length === 0" class="text-[11px] text-slate-400">Click <strong>+ Add</strong> on any real Sansha, Guristas, Serpentis, Angel, or Triglavian NPC to build your wave.</span>
+											<template x-for="(cn, cidx) in customWaveNPCs" :key="'cn-' + cn.type_id">
+												<div class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[10.5px] font-mono text-emerald-100">
+													<span class="font-bold" x-text="cn.count + '× ' + cn.name"></span>
+													<button type="button" @click="adjustCustomWaveNPC(cidx, -1)" class="rounded bg-slate-900/80 px-1 text-slate-300 hover:text-white cursor-pointer">−</button>
+													<button type="button" @click="adjustCustomWaveNPC(cidx, 1)" class="rounded bg-slate-900/80 px-1 text-slate-300 hover:text-white cursor-pointer">+</button>
+												</div>
+											</template>
+										</div>
+										<button
+											type="button"
+											x-show="customWaveNPCs.length > 0"
+											@click="customWaveNPCs = []; waveMode = 'preset'; runWaveSim()"
+											class="text-[10.5px] font-mono text-rose-300 hover:text-rose-200 cursor-pointer"
+										>Clear Wave</button>
+									</div>
 								</div>
 
 								<div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">

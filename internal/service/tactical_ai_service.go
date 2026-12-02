@@ -60,12 +60,67 @@ func (s *CopilotService) SimulateTacticalDuel(ctx context.Context, req domain.Du
 }
 
 // SimulateTacticalWave runs a multi-enemy PvE / Abyssal room wave simulation for a ShipFit.
+// When req.CustomNPCs is provided, it fetches each NPC's real CCP Dogma stats in parallel via ESI (cached in PostgreSQL).
 func (s *CopilotService) SimulateTacticalWave(ctx context.Context, req domain.WaveSimRequest) (*domain.WaveSimulationResult, error) {
 	sim, err := s.SimulateTacticalFit(ctx, req.Fit)
 	if err != nil {
 		return nil, err
 	}
-	return domain.SimulateWaveRoom(sim, req), nil
+	if len(req.CustomNPCs) == 0 {
+		return domain.SimulateWaveRoom(sim, req), nil
+	}
+
+	specs := make(map[int32]*domain.ItemSpecDetail, len(req.CustomNPCs))
+	if specProv, ok := s.market.(domain.ItemSpecProvider); ok && specProv != nil {
+		var (
+			wg  sync.WaitGroup
+			mu  sync.Mutex
+			sem = make(chan struct{}, 6)
+		)
+		seen := make(map[int32]bool, len(req.CustomNPCs))
+		for _, item := range req.CustomNPCs {
+			if item.TypeID <= 0 || seen[item.TypeID] {
+				continue
+			}
+			seen[item.TypeID] = true
+			wg.Add(1)
+			go func(id int32) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+				if sp, sErr := specProv.GetItemSpecs(ctx, id); sErr == nil && sp != nil {
+					mu.Lock()
+					specs[id] = sp
+					mu.Unlock()
+				}
+			}(item.TypeID)
+		}
+		wg.Wait()
+	}
+
+	customEnemies := make([]domain.WaveEnemySpec, 0, len(req.CustomNPCs))
+	totalBounty := 0.0
+	for _, item := range req.CustomNPCs {
+		cnt := item.Count
+		if cnt <= 0 {
+			cnt = 1
+		}
+		if cnt > 20 {
+			cnt = 20
+		}
+		sp := specs[item.TypeID]
+		if sp == nil {
+			sp = &domain.ItemSpecDetail{TypeID: item.TypeID, Name: item.Name}
+		}
+		enemySpec, bountyPerShip := domain.NPCSpecToWaveEnemy(sp, cnt)
+		customEnemies = append(customEnemies, enemySpec)
+		totalBounty += bountyPerShip * float64(cnt)
+	}
+	return domain.SimulateWaveRoomWithCustomEnemies(sim, req, customEnemies, totalBounty), nil
 }
 
 // SimulateTacticalGank runs a High-Sec CONCORD gank survival check for a ShipFit.

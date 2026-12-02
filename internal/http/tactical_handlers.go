@@ -131,6 +131,14 @@ func (h *Handlers) HandleTacticalDuel(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, res)
 }
 
+// HandleTacticalNPCs returns searchable EVE Online combat NPC ships from local SDE + built-in CCP NPC catalog.
+func (h *Handlers) HandleTacticalNPCs(w http.ResponseWriter, r *http.Request) {
+	faction := r.URL.Query().Get("faction")
+	q := r.URL.Query().Get("q")
+	npcs := h.svc.SearchTacticalNPCs(r.Context(), faction, q, 40)
+	h.writeJSON(w, http.StatusOK, map[string]any{"npcs": npcs})
+}
+
 // HandleTacticalWave runs a multi-enemy PvE / Abyssal wave room simulation.
 func (h *Handlers) HandleTacticalWave(w http.ResponseWriter, r *http.Request) {
 	var req domain.WaveSimRequest

@@ -676,7 +676,10 @@ func ParseCCPSDEZipFull(zipPath string) (
 			continue
 		}
 		if gm, ok := groups[t.GroupID]; ok {
-			if strings.EqualFold(rawCatNames[gm.CategoryID], "Blueprint") {
+			rawCat := rawCatNames[gm.CategoryID]
+			if strings.EqualFold(rawCat, "Blueprint") {
+				neededTypeIDs[tid] = struct{}{}
+			} else if strings.EqualFold(rawCat, "Entity") && isCombatNPCEntityGroup(gm.Name) {
 				neededTypeIDs[tid] = struct{}{}
 			}
 		}
@@ -845,6 +848,8 @@ func normalizeMarketTypeCategory(rawCat, groupName string) string {
 		return "Fighters"
 	case "subsystem":
 		return "Subsystems"
+	case "entity":
+		return "NPC Entities"
 	case "accessories", "special edition assets", "plex":
 		return "Commodities & PI"
 	case "":
@@ -954,6 +959,30 @@ func ParseCCPSDEReprocessMaterials(zipPath string) (map[int32][]domain.SDEReproc
 		}
 	}
 	return out, totalLines, sc.Err()
+}
+
+func isCombatNPCEntityGroup(groupName string) bool {
+	g := strings.ToLower(strings.TrimSpace(groupName))
+	if g == "" {
+		return false
+	}
+	// Exclude non-combat scenery/celestial entities
+	for _, skip := range []string{"billboard", "beacon", "gate", "container", "wreck", "asteroid", "celestial", "concord", "customs", "sentry", "spawn", "effect", "cloud", "banner"} {
+		if strings.Contains(g, skip) && !strings.Contains(g, "asteroid ") {
+			return false
+		}
+	}
+	for _, kw := range []string{
+		"sansha", "guristas", "serpentis", "angel", "blood raider", "rogue drone",
+		"triglavian", "abyssal", "sleeper", "drifter", "mordu", "mercenary",
+		"mission", "deadspace", "officer", "commander", "incursion", "burner",
+		"pirate", "asteroid", "faction",
+	} {
+		if strings.Contains(g, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func inferTechLevel(metaGroupID int, name string) int {

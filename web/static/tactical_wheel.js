@@ -142,6 +142,7 @@
 
 			// Combat Arena Fase 2: Multi-Enemy PvE Wave & High-Sec CONCORD Gank state
 			waveTab: 'wave', // 'wave' | 'gank'
+			waveMode: 'preset', // 'preset' | 'custom_npc'
 			waveScenarios: waveScenarios,
 			waveScenarioKey: 'hs_anomaly',
 			wavePriority: 'ewar_first',
@@ -149,6 +150,11 @@
 			waveResult: null,
 			waveRunning: false,
 			waveStale: false,
+			npcFactionFilter: 'all',
+			npcSearchQuery: '',
+			npcResults: [],
+			loadingNPCs: false,
+			customWaveNPCs: [], // [{ type_id, name, faction, class, count }]
 			gankSec: 0.6,
 			gankType: 'catalyst',
 			gankCount: 3,
@@ -1608,19 +1614,76 @@
 				}
 			},
 
+			async fetchNPCs() {
+				this.loadingNPCs = true;
+				try {
+					const params = new URLSearchParams({
+						faction: this.npcFactionFilter === 'all' ? '' : this.npcFactionFilter,
+						q: this.npcSearchQuery || '',
+					});
+					const res = await fetch('/tactical/api/npcs?' + params.toString());
+					const data = await res.json();
+					this.npcResults = (data && data.npcs) || [];
+				} catch (_) {
+					this.npcResults = [];
+				} finally {
+					this.loadingNPCs = false;
+				}
+			},
+
+			addCustomWaveNPC(npc) {
+				if (!npc || !npc.type_id) return;
+				const existing = this.customWaveNPCs.find((x) => x.type_id === npc.type_id);
+				if (existing) {
+					existing.count = Math.min(20, existing.count + 1);
+				} else {
+					this.customWaveNPCs.push({
+						type_id: npc.type_id,
+						name: npc.name,
+						faction: npc.faction || '',
+						class: npc.class || '',
+						count: 1,
+					});
+				}
+				this.waveMode = 'custom_npc';
+				this.runWaveSim();
+			},
+
+			adjustCustomWaveNPC(idx, delta) {
+				const item = this.customWaveNPCs[idx];
+				if (!item) return;
+				item.count += delta;
+				if (item.count <= 0) {
+					this.customWaveNPCs.splice(idx, 1);
+				} else if (item.count > 20) {
+					item.count = 20;
+				}
+				if (this.customWaveNPCs.length > 0) {
+					this.runWaveSim();
+				}
+			},
+
 			async runWaveSim() {
 				this.waveRunning = true;
 				this.waveStale = false;
 				try {
+					const payload = {
+						fit: this.fit,
+						scenario_key: this.waveScenarioKey,
+						priority: this.wavePriority,
+						range_km: Number(this.waveRangeKM) || 18,
+					};
+					if (this.waveMode === 'custom_npc' && this.customWaveNPCs.length > 0) {
+						payload.custom_npcs = this.customWaveNPCs.map((x) => ({
+							type_id: x.type_id,
+							name: x.name,
+							count: x.count,
+						}));
+					}
 					const res = await fetch('/tactical/api/wave', {
 						method: 'POST',
 						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({
-							fit: this.fit,
-							scenario_key: this.waveScenarioKey,
-							priority: this.wavePriority,
-							range_km: Number(this.waveRangeKM) || 18,
-						}),
+						body: JSON.stringify(payload),
 					});
 					const data = await res.json();
 					if (res.ok) this.waveResult = data;

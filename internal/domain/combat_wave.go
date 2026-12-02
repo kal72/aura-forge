@@ -141,12 +141,279 @@ func LookupWaveScenario(key string) WaveScenarioPreset {
 	return BuiltInWaveScenarios()[0]
 }
 
+// WaveCustomNPCRequest specifies a real CCP SDE/ESI NPC ship and quantity for Custom Wave simulation.
+type WaveCustomNPCRequest struct {
+	TypeID int32  `json:"type_id"`
+	Name   string `json:"name"`
+	Count  int    `json:"count"`
+}
+
+// NPCCatalogItem represents a searchable EVE Online PvE NPC ship from local SDE or built-in catalog.
+type NPCCatalogItem struct {
+	TypeID    int32  `json:"type_id"`
+	Name      string `json:"name"`
+	GroupName string `json:"group_name"`
+	Faction   string `json:"faction"`
+	Class     string `json:"class"`
+}
+
+// BuiltInSDECombatNPCs returns curated official CCP EVE Online NPC TypeIDs across major pirate & Abyssal factions.
+// Real Dogma stats (HP, Resists, DPS, EWAR, Bounty ISK) are fetched live via ESI /universe/types/{id} (cached in DB).
+func BuiltInSDECombatNPCs() []NPCCatalogItem {
+	return []NPCCatalogItem{
+		// Sansha's Nation (EM / Thermal)
+		{TypeID: 16827, Name: "Centii Butcher", GroupName: "Asteroid Sansha's Nation Frigate", Faction: "Sansha", Class: "Frigate"},
+		{TypeID: 23315, Name: "Centior Abomination", GroupName: "Asteroid Sansha's Nation Destroyer", Faction: "Sansha", Class: "Destroyer"},
+		{TypeID: 16834, Name: "Centum Fiend", GroupName: "Asteroid Sansha's Nation Cruiser", Faction: "Sansha", Class: "Cruiser"},
+		{TypeID: 23320, Name: "Centatis Specter", GroupName: "Asteroid Sansha's Nation Battlecruiser", Faction: "Sansha", Class: "Battlecruiser"},
+		{TypeID: 16838, Name: "Centus Dark Lord", GroupName: "Asteroid Sansha's Nation Battleship", Faction: "Sansha", Class: "Battleship"},
+		// Guristas Pirates (Kinetic / Thermal)
+		{TypeID: 16802, Name: "Pithi Infiltrator", GroupName: "Asteroid Guristas Frigate", Faction: "Guristas", Class: "Frigate"},
+		{TypeID: 23285, Name: "Pithior Nihilist", GroupName: "Asteroid Guristas Destroyer", Faction: "Guristas", Class: "Destroyer"},
+		{TypeID: 16807, Name: "Pithum Killer", GroupName: "Asteroid Guristas Cruiser", Faction: "Guristas", Class: "Cruiser"},
+		{TypeID: 23290, Name: "Pithatis Assassin", GroupName: "Asteroid Guristas Battlecruiser", Faction: "Guristas", Class: "Battlecruiser"},
+		{TypeID: 16811, Name: "Pith Conquistador", GroupName: "Asteroid Guristas Battleship", Faction: "Guristas", Class: "Battleship"},
+		// Serpentis Corporation (Thermal / Kinetic)
+		{TypeID: 16849, Name: "Coreli Defender", GroupName: "Asteroid Serpentis Frigate", Faction: "Serpentis", Class: "Frigate"},
+		{TypeID: 16854, Name: "Corelum Chief Guard", GroupName: "Asteroid Serpentis Cruiser", Faction: "Serpentis", Class: "Cruiser"},
+		{TypeID: 16858, Name: "Core Admiral", GroupName: "Asteroid Serpentis Battleship", Faction: "Serpentis", Class: "Battleship"},
+		// Angel Cartel (Explosive / Kinetic)
+		{TypeID: 16769, Name: "Gistii Ambusher", GroupName: "Asteroid Angel Cartel Frigate", Faction: "Angel", Class: "Frigate"},
+		{TypeID: 16774, Name: "Gistum Breaker", GroupName: "Asteroid Angel Cartel Cruiser", Faction: "Angel", Class: "Cruiser"},
+		{TypeID: 16779, Name: "Gist Warlord", GroupName: "Asteroid Angel Cartel Battleship", Faction: "Angel", Class: "Battleship"},
+		// Blood Raiders (EM / Thermal + Neut)
+		{TypeID: 16786, Name: "Corpii Diviner", GroupName: "Asteroid Blood Raiders Frigate", Faction: "Blood Raiders", Class: "Frigate"},
+		{TypeID: 16791, Name: "Corpum Arch Sage", GroupName: "Asteroid Blood Raiders Cruiser", Faction: "Blood Raiders", Class: "Cruiser"},
+		// Triglavian / Abyssal (Thermal / Explosive + Ramp)
+		{TypeID: 47910, Name: "Starving Damavik", GroupName: "Abyssal Spaceship Entities", Faction: "Triglavian", Class: "Frigate"},
+		{TypeID: 49724, Name: "Harrowing Kikimora", GroupName: "Abyssal Spaceship Entities", Faction: "Triglavian", Class: "Destroyer"},
+		{TypeID: 47914, Name: "Starving Vedmak", GroupName: "Abyssal Spaceship Entities", Faction: "Triglavian", Class: "Cruiser"},
+	}
+}
+
+// InferNPCClassAndFaction derives ship class and pirate faction from an EVE SDE NPC name & groupName.
+func InferNPCClassAndFaction(name, groupName string) (cls, faction string) {
+	comb := strings.ToLower(name + " " + groupName)
+	switch {
+	case strings.Contains(comb, "battleship") || strings.Contains(comb, "centus ") || strings.Contains(comb, "pith ") || strings.Contains(comb, "core ") || strings.Contains(comb, "gist ") || strings.Contains(comb, "corpus "):
+		cls = "Battleship"
+	case strings.Contains(comb, "battlecruiser") || strings.Contains(comb, "centatis") || strings.Contains(comb, "pithatis") || strings.Contains(comb, "corelatis") || strings.Contains(comb, "gistatis"):
+		cls = "Battlecruiser"
+	case strings.Contains(comb, "cruiser") || strings.Contains(comb, "centum") || strings.Contains(comb, "pithum") || strings.Contains(comb, "corelum") || strings.Contains(comb, "gistum") || strings.Contains(comb, "corpum") || strings.Contains(comb, "vedmak"):
+		cls = "Cruiser"
+	case strings.Contains(comb, "destroyer") || strings.Contains(comb, "centior") || strings.Contains(comb, "pithior") || strings.Contains(comb, "kikimora"):
+		cls = "Destroyer"
+	default:
+		cls = "Frigate"
+	}
+	switch {
+	case strings.Contains(comb, "sansha") || strings.Contains(comb, "centi") || strings.Contains(comb, "centu") || strings.Contains(comb, "centa"):
+		faction = "Sansha"
+	case strings.Contains(comb, "guristas") || strings.Contains(comb, "pith"):
+		faction = "Guristas"
+	case strings.Contains(comb, "serpentis") || strings.Contains(comb, "core"):
+		faction = "Serpentis"
+	case strings.Contains(comb, "angel") || strings.Contains(comb, "gist"):
+		faction = "Angel"
+	case strings.Contains(comb, "blood") || strings.Contains(comb, "corp"):
+		faction = "Blood Raiders"
+	case strings.Contains(comb, "triglavian") || strings.Contains(comb, "abyssal") || strings.Contains(comb, "damavik") || strings.Contains(comb, "kikimora") || strings.Contains(comb, "vedmak"):
+		faction = "Triglavian"
+	case strings.Contains(comb, "drone"):
+		faction = "Rogue Drones"
+	case strings.Contains(comb, "sleeper") || strings.Contains(comb, "drifter"):
+		faction = "Sleeper"
+	default:
+		faction = "Pirate"
+	}
+	return cls, faction
+}
+
+// NPCSpecToWaveEnemy converts an official CCP SDE/ESI Entity ItemSpecDetail into a WaveEnemySpec
+// using real Dogma HP, resistances, turret/missile DPS, optimal/falloff, tracking, EWAR, and Bounty ISK (attr 481).
+func NPCSpecToWaveEnemy(spec *ItemSpecDetail, count int) (WaveEnemySpec, float64) {
+	if count < 1 {
+		count = 1
+	}
+	if spec == nil {
+		return WaveEnemySpec{Name: "Unknown NPC", Class: "Cruiser", Count: count, EHP: 8000, DPS: 120, OptimalKM: 18, FalloffKM: 10, TrackingScore: 35, SpeedMS: 240, SigRadiusM: 130, DamageProfile: DamageProfile{EM: 0.25, Thermal: 0.25, Kinetic: 0.25, Explosive: 0.25}}, 0
+	}
+	a := spec.Attributes
+	cls, faction := InferNPCClassAndFaction(spec.Name, spec.GroupName)
+
+	// 1. Official CCP EHP from Shield (263) + Armor (265) + Hull (9) with average Dogma resonances
+	avgRes := func(ids [4]int32, def float64) float64 {
+		sum, n := 0.0, 0.0
+		for _, id := range ids {
+			if v, ok := a[id]; ok && v > 0 && v <= 1.0 {
+				sum += v
+				n++
+			}
+		}
+		if n == 0 {
+			return def
+		}
+		return math.Max(0.15, sum/n)
+	}
+	sHP := a[263]
+	aHP := a[265]
+	hHP := a[9]
+	ehp := sHP/avgRes([4]int32{271, 274, 273, 272}, 0.70) +
+		aHP/avgRes([4]int32{267, 270, 269, 268}, 0.65) +
+		hHP/avgRes([4]int32{113, 110, 109, 111}, 0.90)
+	if ehp < 400 {
+		switch cls {
+		case "Battleship":
+			ehp = 32000
+		case "Battlecruiser":
+			ehp = 18000
+		case "Cruiser":
+			ehp = 8500
+		case "Destroyer":
+			ehp = 2800
+		default:
+			ehp = 1200
+		}
+	}
+
+	// 2. Official CCP NPC Turret DPS & Damage Mix (attrs 114 EM, 116 Ex, 117 Ki, 118 Th, 64 mult, 51 speed ms)
+	em, ex, ki, th := a[114], a[116], a[117], a[118]
+	dmgSum := em + ex + ki + th
+	mult := a[64]
+	if mult <= 0 {
+		mult = 1.0
+	}
+	cycSec := a[51] / 1000.0
+	if cycSec <= 0 {
+		cycSec = 4.0
+	}
+	dps := (dmgSum * mult) / cycSec
+	if dps <= 5 {
+		// Fallback for missile-only or unpopulated NPCs scaled by class
+		switch cls {
+		case "Battleship":
+			dps = 260
+		case "Battlecruiser":
+			dps = 185
+		case "Cruiser":
+			dps = 115
+		case "Destroyer":
+			dps = 75
+		default:
+			dps = 38
+		}
+	}
+	var prof DamageProfile
+	if dmgSum > 0 {
+		prof = DamageProfile{EM: em / dmgSum, Thermal: th / dmgSum, Kinetic: ki / dmgSum, Explosive: ex / dmgSum}
+	} else {
+		switch faction {
+		case "Sansha", "Blood Raiders":
+			prof = DamageProfile{EM: 0.55, Thermal: 0.45}
+		case "Guristas":
+			prof = DamageProfile{Kinetic: 0.75, Thermal: 0.25}
+		case "Serpentis":
+			prof = DamageProfile{Thermal: 0.55, Kinetic: 0.45}
+		case "Angel":
+			prof = DamageProfile{Explosive: 0.65, Kinetic: 0.25, Thermal: 0.10}
+		case "Triglavian":
+			prof = DamageProfile{Thermal: 0.60, Explosive: 0.40}
+		default:
+			prof = DamageProfile{EM: 0.25, Thermal: 0.25, Kinetic: 0.25, Explosive: 0.25}
+		}
+	}
+
+	// 3. Official Range, Tracking, Speed, Signature
+	optKM := a[54] / 1000.0
+	if optKM <= 0 {
+		optKM = a[417] / 1000.0 // entityAttackRange
+	}
+	if optKM <= 0 {
+		optKM = 18.0
+	}
+	fallKM := a[158] / 1000.0
+	if fallKM <= 0 {
+		fallKM = math.Max(4.0, optKM*0.45)
+	}
+	sigRes := a[620]
+	if sigRes <= 0 {
+		sigRes = 125.0
+	}
+	tracking := a[160]
+	if tracking > 0 && tracking <= 2.0 {
+		tracking = tracking * (40000.0 / sigRes)
+	} else if tracking <= 0 {
+		switch cls {
+		case "Frigate":
+			tracking = 135
+		case "Destroyer":
+			tracking = 75
+		case "Battleship":
+			tracking = 12
+		default:
+			tracking = 36
+		}
+	}
+	spd := a[37]
+	if spd <= 0 {
+		spd = a[508] // entityCruiseSpeed
+	}
+	if spd <= 0 {
+		spd = 260
+	}
+	sigM := a[552]
+	if sigM <= 0 {
+		switch cls {
+		case "Frigate":
+			sigM = 40
+		case "Destroyer":
+			sigM = 70
+		case "Battleship":
+			sigM = 380
+		default:
+			sigM = 130
+		}
+	}
+
+	// 4. Official EWAR & Bounty ISK (attr 481)
+	hasWeb := a[514] > 0 || (a[20] < 0)
+	hasScram := a[504] > 0 || a[105] > 0
+	neutGJs := 0.0
+	if a[97] > 0 {
+		neutDur := a[942] / 1000.0
+		if neutDur <= 0 {
+			neutDur = 12.0
+		}
+		neutGJs = a[97] / neutDur
+	}
+	bounty := a[481]
+
+	return WaveEnemySpec{
+		Name:          spec.Name,
+		Class:         cls,
+		Count:         count,
+		EHP:           math.Round(ehp),
+		DPS:           math.Round(dps*10) / 10,
+		OptimalKM:     math.Round(optKM*10) / 10,
+		FalloffKM:     math.Round(fallKM*10) / 10,
+		TrackingScore: math.Round(tracking*10) / 10,
+		SpeedMS:       math.Round(spd),
+		SigRadiusM:    math.Round(sigM),
+		HasWeb:        hasWeb,
+		HasScram:      hasScram,
+		NeutGJs:       math.Round(neutGJs*10) / 10,
+		IsTrigRamp:    faction == "Triglavian",
+		DamageProfile: prof,
+	}, bounty
+}
+
 // WaveSimRequest configures a multi-enemy PvE/Abyssal wave simulation.
 type WaveSimRequest struct {
-	Fit         ShipFit `json:"fit"`
-	ScenarioKey string  `json:"scenario_key"`
-	Priority    string  `json:"priority"` // ewar_first | smallest_first | boss_first
-	RangeKM     float64 `json:"range_km"`
+	Fit         ShipFit                `json:"fit"`
+	ScenarioKey string                 `json:"scenario_key"`
+	Priority    string                 `json:"priority"` // ewar_first | smallest_first | boss_first
+	RangeKM     float64                `json:"range_km"`
+	CustomNPCs  []WaveCustomNPCRequest `json:"custom_npcs,omitempty"` // Optional real CCP SDE/ESI NPC wave
 }
 
 // WaveKillEntry records when an individual enemy ship in the wave was destroyed.
@@ -198,7 +465,24 @@ type liveWaveEnemy struct {
 
 // SimulateWaveRoom runs a deterministic 1-second multi-enemy PvE/Abyssal wave simulation (up to 300s).
 func SimulateWaveRoom(sim *FitSimulationResult, req WaveSimRequest) *WaveSimulationResult {
+	return SimulateWaveRoomWithCustomEnemies(sim, req, nil, 0)
+}
+
+// SimulateWaveRoomWithCustomEnemies runs a deterministic 1-second multi-enemy wave simulation.
+// When customEnemies is non-empty, it simulates that exact real CCP SDE/ESI NPC wave with its official Bounty ISK.
+func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequest, customEnemies []WaveEnemySpec, totalBountyISK float64) *WaveSimulationResult {
 	sc := LookupWaveScenario(req.ScenarioKey)
+	if len(customEnemies) > 0 {
+		sc = WaveScenarioPreset{
+			Key:          "custom_sde_wave",
+			Name:         fmt.Sprintf("Custom CCP SDE Wave (%d ship types)", len(customEnemies)),
+			Category:     "Custom SDE",
+			EstRewardISK: totalBountyISK,
+			DefaultRange: 18,
+			Summary:      "Real CCP SDE/ESI NPC entities with official Dogma HP, Resistances, DPS, EWAR, and Bounty ISK.",
+			Enemies:      customEnemies,
+		}
+	}
 	distKM := req.RangeKM
 	if distKM <= 0 {
 		distKM = sc.DefaultRange
