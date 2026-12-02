@@ -131,6 +131,7 @@
 			duelEnemyNeut: false,
 			duelResult: null,
 			duelRunning: false,
+			duelStale: false,
 			duelScrubIdx: 0,
 
 			// Phase 4: Embedded Background AI Tactical Audit state
@@ -220,7 +221,7 @@
 					if (val === 'radar') {
 						this.$nextTick(() => {
 							this.startRadarLoop();
-							if (!this.duelResult) this.runDuelSim();
+							if (!this.duelResult || this.duelStale) this.runDuelSim();
 						});
 					} else {
 						this.stopRadarLoop();
@@ -284,6 +285,12 @@
 						this.fit.faction_theme = data.fit.faction_theme;
 						this.fit.modules = data.fit.modules || [];
 						this.fit.drones = data.fit.drones || [];
+					}
+					// Keep 1v1 Duel Timeline synchronized whenever fit/skills/weather/implants change
+					if (this.activeMode === 'radar') {
+						this.runDuelSim();
+					} else {
+						this.duelStale = true;
 					}
 				} catch (err) {
 					this.simError = 'Network error running fitting simulation';
@@ -1489,6 +1496,7 @@
 			// =================================================================
 			async runDuelSim() {
 				this.duelRunning = true;
+				this.duelStale = false;
 				try {
 					const res = await fetch('/tactical/api/duel', {
 						method: 'POST',
