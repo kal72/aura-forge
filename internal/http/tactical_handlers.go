@@ -131,6 +131,36 @@ func (h *Handlers) HandleTacticalDuel(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, res)
 }
 
+// HandleTacticalWave runs a multi-enemy PvE / Abyssal wave room simulation.
+func (h *Handlers) HandleTacticalWave(w http.ResponseWriter, r *http.Request) {
+	var req domain.WaveSimRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid wave simulation payload"})
+		return
+	}
+	res, err := h.svc.SimulateTacticalWave(r.Context(), req)
+	if err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, res)
+}
+
+// HandleTacticalGank runs a High-Sec CONCORD gank survival simulation.
+func (h *Handlers) HandleTacticalGank(w http.ResponseWriter, r *http.Request) {
+	var req domain.GankSimRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid gank simulation payload"})
+		return
+	}
+	res, err := h.svc.SimulateTacticalGank(r.Context(), req)
+	if err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, res)
+}
+
 // HandleTacticalAIAudit runs Embedded Background AI (or deterministic fallback) structured audit on a ShipFit.
 func (h *Handlers) HandleTacticalAIAudit(w http.ResponseWriter, r *http.Request) {
 	var fit domain.ShipFit

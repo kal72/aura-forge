@@ -59,6 +59,24 @@ func (s *CopilotService) SimulateTacticalDuel(ctx context.Context, req domain.Du
 	return domain.SimulateDuelTimelineWithEnemy(pilotSim, enemySim, req), nil
 }
 
+// SimulateTacticalWave runs a multi-enemy PvE / Abyssal room wave simulation for a ShipFit.
+func (s *CopilotService) SimulateTacticalWave(ctx context.Context, req domain.WaveSimRequest) (*domain.WaveSimulationResult, error) {
+	sim, err := s.SimulateTacticalFit(ctx, req.Fit)
+	if err != nil {
+		return nil, err
+	}
+	return domain.SimulateWaveRoom(sim, req), nil
+}
+
+// SimulateTacticalGank runs a High-Sec CONCORD gank survival check for a ShipFit.
+func (s *CopilotService) SimulateTacticalGank(ctx context.Context, req domain.GankSimRequest) (*domain.GankSurvivalResult, error) {
+	sim, err := s.SimulateTacticalFit(ctx, req.Fit)
+	if err != nil {
+		return nil, err
+	}
+	return domain.SimulateHighSecGank(sim, req), nil
+}
+
 // AuditTacticalFit evaluates a ShipFit using Embedded Background AI (strict JSON schema + PostgreSQL cache + singleflight),
 // falling back seamlessly to deterministic Dogma auditing when AI is disabled or unreachable.
 func (s *CopilotService) AuditTacticalFit(ctx context.Context, fit domain.ShipFit) (*domain.TacticalAuditResult, error) {

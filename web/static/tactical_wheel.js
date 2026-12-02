@@ -81,6 +81,7 @@
 		const presets = (bootData && bootData.presets) || [];
 		const factions = (bootData && bootData.factions) || [];
 		const duelOpponents = (bootData && bootData.duel_opponents) || [];
+		const waveScenarios = (bootData && bootData.wave_scenarios) || [];
 		const initialSaved = (bootData && bootData.saved_fittings) || [];
 		const defaultFit = presets.length > 0 ? JSON.parse(JSON.stringify(presets[0].fit)) : {
 			name: 'Omen — Imperial Pulse Cruiser',
@@ -138,6 +139,22 @@
 			duelRunning: false,
 			duelStale: false,
 			duelScrubIdx: 0,
+
+			// Combat Arena Fase 2: Multi-Enemy PvE Wave & High-Sec CONCORD Gank state
+			waveTab: 'wave', // 'wave' | 'gank'
+			waveScenarios: waveScenarios,
+			waveScenarioKey: 'hs_anomaly',
+			wavePriority: 'ewar_first',
+			waveRangeKM: 18,
+			waveResult: null,
+			waveRunning: false,
+			waveStale: false,
+			gankSec: 0.6,
+			gankType: 'catalyst',
+			gankCount: 3,
+			gankResult: null,
+			gankRunning: false,
+			gankStale: false,
 
 			// Phase 4: Embedded Background AI Tactical Audit state
 			aiAudit: null,
@@ -227,6 +244,8 @@
 						this.$nextTick(() => {
 							this.startRadarLoop();
 							if (!this.duelResult || this.duelStale) this.runDuelSim();
+							if (!this.waveResult || this.waveStale) this.runWaveSim();
+							if (!this.gankResult || this.gankStale) this.runGankSim();
 						});
 					} else {
 						this.stopRadarLoop();
@@ -291,11 +310,15 @@
 						this.fit.modules = data.fit.modules || [];
 						this.fit.drones = data.fit.drones || [];
 					}
-					// Keep 1v1 Duel Timeline synchronized whenever fit/skills/weather/implants change
+					// Keep 1v1 Duel, PvE Wave, and CONCORD Gank synchronized whenever fit/skills/weather/implants change
 					if (this.activeMode === 'radar') {
 						this.runDuelSim();
+						this.runWaveSim();
+						this.runGankSim();
 					} else {
 						this.duelStale = true;
+						this.waveStale = true;
+						this.gankStale = true;
 					}
 				} catch (err) {
 					this.simError = 'Network error running fitting simulation';
@@ -1551,6 +1574,76 @@
 				} finally {
 					this.duelRunning = false;
 				}
+			},
+
+			async runWaveSim() {
+				this.waveRunning = true;
+				this.waveStale = false;
+				try {
+					const res = await fetch('/tactical/api/wave', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({
+							fit: this.fit,
+							scenario_key: this.waveScenarioKey,
+							priority: this.wavePriority,
+							range_km: Number(this.waveRangeKM) || 18,
+						}),
+					});
+					const data = await res.json();
+					if (res.ok) this.waveResult = data;
+				} catch (_) {
+				} finally {
+					this.waveRunning = false;
+				}
+			},
+
+			async runGankSim() {
+				this.gankRunning = true;
+				this.gankStale = false;
+				try {
+					const res = await fetch('/tactical/api/gank', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({
+							fit: this.fit,
+							security_status: Number(this.gankSec) || 0.6,
+							ganker_type: this.gankType,
+							ganker_count: Number(this.gankCount) || 3,
+						}),
+					});
+					const data = await res.json();
+					if (res.ok) this.gankResult = data;
+				} catch (_) {
+				} finally {
+					this.gankRunning = false;
+				}
+			},
+
+			waveTimelineSVG() {
+				if (!this.waveResult || !this.waveResult.points || this.waveResult.points.length < 2) return '';
+				const pts = this.waveResult.points;
+				const W = 560, H = 148, padL = 34, padR = 14, padT = 12, padB = 20;
+				const innerW = W - padL - padR;
+				const innerH = H - padT - padB;
+				const maxT = Math.max(pts[pts.length - 1].second || 1, 1);
+				const maxEnemies = Math.max(this.waveResult.total_enemies || 1, 1);
+				const xOf = (s) => padL + (s / maxT) * innerW;
+				const yPct = (p) => padT + (1 - Math.max(0, Math.min(100, p)) / 100) * innerH;
+
+				let svg = '';
+				for (const g of [0, 50, 100]) {
+					const y = yPct(g);
+					svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.15)" stroke-width="1"/>`;
+					svg += `<text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="8.5" font-family="monospace">${g}%</text>`;
+				}
+				const poly = (fn) => pts.map((p) => `${xOf(p.second).toFixed(1)},${yPct(fn(p)).toFixed(1)}`).join(' ');
+				svg += `<polyline fill="none" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="4 3" points="${poly((p) => p.pilot_cap_pct)}"/>`;
+				svg += `<polyline fill="none" stroke="#fb7185" stroke-width="1.8" points="${poly((p) => (p.enemies_alive / maxEnemies) * 100)}"/>`;
+				svg += `<polyline fill="none" stroke="#34d399" stroke-width="2.2" points="${poly((p) => p.pilot_hp_pct)}"/>`;
+				svg += `<text x="${padL}" y="${H - 4}" fill="#94a3b8" font-size="8.5" font-family="monospace">0s</text>`;
+				svg += `<text x="${W - padR}" y="${H - 4}" text-anchor="end" fill="#94a3b8" font-size="8.5" font-family="monospace">${maxT}s</text>`;
+				return svg;
 			},
 
 			duelScrubPoint() {

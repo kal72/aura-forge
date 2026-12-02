@@ -310,3 +310,47 @@ func TestFitVsFitAndAutoTacticalAdvisor(t *testing.T) {
 		t.Errorf("expected Advisor to detect close-range danger zone against blaster Thorax, got DangerZone=None")
 	}
 }
+
+func TestWaveRoomAndHighSecConcordGank(t *testing.T) {
+	cruiserSim := &FitSimulationResult{
+		Shield:               DefenseLayerStats{RawHP: 4200, Resists: ResistanceProfile{EM: 30, Thermal: 55, Kinetic: 55, Explosive: 50}},
+		Armor:                DefenseLayerStats{RawHP: 3600, Resists: ResistanceProfile{EM: 50, Thermal: 50, Kinetic: 50, Explosive: 45}},
+		Structure:            DefenseLayerStats{RawHP: 2200, Resists: ResistanceProfile{EM: 33, Thermal: 33, Kinetic: 33, Explosive: 33}},
+		ActiveShieldRepHPs:   90,
+		PassiveShieldPeakHPs: 18,
+		Capacitor:            CapacitorStats{CapacityGJ: 1800, PeakRechargeGJs: 34, ActiveDrainGJs: 14, Stable: true},
+		Offense: OffenseStats{
+			TurretDPS: 420, TotalDPS: 420, OptimalRangeKM: 18, FalloffRangeKM: 8, TurretTracking: 45,
+			DroneDPS: 110, DroneRangeKM: 45,
+		},
+		Navigation:      NavigationStats{MaxVelocityMS: 620, SignatureRadiusM: 125},
+		Targeting:       TargetingStats{ScanResolutionMM: 320, MaxTargetingRangeKM: 60, MaxLockedTargets: 6},
+		TotalFitCostISK: 25_000_000,
+	}
+
+	// 1. Multi-Enemy High-Sec Anomaly Wave Clear
+	waveRes := SimulateWaveRoom(cruiserSim, WaveSimRequest{
+		ScenarioKey: "hs_anomaly",
+		Priority:    "ewar_first",
+		RangeKM:     18,
+	})
+	if waveRes.Verdict != "CLEAR" || waveRes.EnemiesKilled != waveRes.TotalEnemies || waveRes.ClearTimeSec <= 0 {
+		t.Errorf("expected cruiser to CLEAR High-Sec Anomaly wave, got %s (%d/%d killed, clear=%ds)", waveRes.Verdict, waveRes.EnemiesKilled, waveRes.TotalEnemies, waveRes.ClearTimeSec)
+	}
+	if len(waveRes.KillLog) == 0 || !waveRes.KillLog[0].HadEWAR {
+		t.Errorf("expected ewar_first priority to eliminate an EWAR frigate first, got %+v", waveRes.KillLog)
+	}
+
+	// 2. High-Sec CONCORD Gank Survival: 1.0 Sec (6s CONCORD) vs 0.5 Sec (21s CONCORD)
+	safeRes := SimulateHighSecGank(cruiserSim, GankSimRequest{SecurityStatus: 1.0, GankerType: "catalyst", GankerCount: 2})
+	if !safeRes.Survives || safeRes.ConcordArrivalSec != 6 {
+		t.Errorf("expected cruiser to survive 2x Catalyst in 1.0 Sec (6s CONCORD), got survives=%v concord=%ds", safeRes.Survives, safeRes.ConcordArrivalSec)
+	}
+	deadRes := SimulateHighSecGank(cruiserSim, GankSimRequest{SecurityStatus: 0.5, GankerType: "catalyst", GankerCount: 6})
+	if deadRes.Survives || deadRes.ConcordArrivalSec != 21 {
+		t.Errorf("expected cruiser to die to 6x Catalyst in 0.5 Sec (21s CONCORD), got survives=%v concord=%ds", deadRes.Survives, deadRes.ConcordArrivalSec)
+	}
+	if safeRes.MaxGankersSurvived <= deadRes.MaxGankersSurvived {
+		t.Errorf("expected higher max gankers survived in 1.0 Sec (%d) than 0.5 Sec (%d)", safeRes.MaxGankersSurvived, deadRes.MaxGankersSurvived)
+	}
+}

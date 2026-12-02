@@ -81,6 +81,8 @@ func NewRouterWithAuth(svc *service.CopilotService, authSvc *service.AuthService
 			r.Post("/api/fittings", h.HandleTacticalSaveFitting)
 			r.Delete("/api/fittings/{id}", h.HandleTacticalDeleteFitting)
 			r.Post("/api/duel", h.HandleTacticalDuel)
+			r.Post("/api/wave", h.HandleTacticalWave)
+			r.Post("/api/gank", h.HandleTacticalGank)
 			r.Post("/api/ai-audit", h.HandleTacticalAIAudit)
 			r.Post("/api/dscan", h.HandleTacticalDScan)
 			r.Post("/api/combat-log", h.HandleTacticalCombatLog)

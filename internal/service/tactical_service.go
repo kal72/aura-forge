@@ -34,6 +34,7 @@ type TacticalViewData struct {
 	ActiveHub     domain.TradeHub                `json:"active_hub"`
 	Factions      []domain.PvEFactionPreset      `json:"factions"`
 	DuelOpponents []domain.DuelOpponentPreset    `json:"duel_opponents"`
+	WaveScenarios []domain.WaveScenarioPreset    `json:"wave_scenarios"`
 	Presets       []TacticalPresetSummary        `json:"presets"`
 	SavedFittings []domain.TacticalFittingRecord `json:"saved_fittings"`
 }
@@ -206,6 +207,7 @@ func (s *CopilotService) GetTacticalViewData(ctx context.Context) *TacticalViewD
 		ActiveHub:     hub,
 		Factions:      domain.BuiltInPvEFactions(),
 		DuelOpponents: domain.BuiltInDuelOpponents(),
+		WaveScenarios: domain.BuiltInWaveScenarios(),
 		Presets:       BuiltInTacticalPresets(),
 		SavedFittings: saved,
 	}
