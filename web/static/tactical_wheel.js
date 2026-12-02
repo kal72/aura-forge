@@ -163,6 +163,7 @@
 			gankStale: false,
 
 			// Combat Arena Fase 3: Real-Time 60 fps Live Flight & Combat Sandbox state
+			liveModalOpen: false,
 			liveRunning: false,
 			liveFinished: false,
 			liveOutcome: '', // 'VICTORY' | 'DEFEAT' | ''
@@ -1744,6 +1745,22 @@
 			// =================================================================
 			// Combat Arena Fase 3: Real-Time 60 fps Live Flight & Combat Sandbox
 			// =================================================================
+			openLiveArenaModal(autoStart = false) {
+				this.liveModalOpen = true;
+				this.resetLiveArena();
+				this.$nextTick(() => {
+					requestAnimationFrame(() => {
+						this.drawLiveArenaCanvas();
+						if (autoStart) this.toggleLiveArena();
+					});
+				});
+			},
+
+			closeLiveArenaModal() {
+				this.pauseLiveArena();
+				this.liveModalOpen = false;
+			},
+
 			resetLiveArena() {
 				this.pauseLiveArena();
 				const s = this.sim;

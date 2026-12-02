@@ -662,12 +662,23 @@ templ TacticalPage(data *service.TacticalViewData) {
 					<div x-show="activeMode === 'radar'" class="flex flex-col gap-3">
 						<!-- CARD 1: INTERACTIVE 2D TACTICAL RANGE & ORBIT RADAR (STANDALONE CARD) -->
 						<div class="tactical-panel flex flex-col rounded-2xl p-4">
-							<div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-								<div>
-									<h2 class="text-sm font-bold text-white">Interactive 2D Tactical Range &amp; Orbit Radar</h2>
-									<p class="text-[11px] text-slate-300">Drag the red target blip across Optimal, Falloff, Scram (9 km), and Disruptor (24 km) rings to test live Applied DPS.</p>
+							<div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+								<div class="min-w-0">
+									<div class="flex flex-wrap items-center gap-2">
+										<h2 class="text-sm font-bold text-white">Interactive 2D Tactical Range &amp; Orbit Radar</h2>
+										<button
+											type="button"
+											@click="openLiveArenaModal(false)"
+											class="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/60 bg-sky-500/20 px-2.5 py-0.5 text-[11px] font-bold text-sky-100 hover:bg-sky-500/35 hover:text-white shadow-[0_0_12px_rgba(56,189,248,0.25)] cursor-pointer transition whitespace-nowrap"
+											title="Open widescreen 60 fps Real-Time Flight & Combat Sandbox"
+										>
+											<span class="h-1.5 w-1.5 rounded-full bg-sky-300 animate-pulse"></span>
+											<span>▶ Live 60fps Sandbox</span>
+										</button>
+									</div>
+									<p class="mt-0.5 text-[11px] text-slate-300">Drag the red target blip across Optimal, Falloff, Scram (9 km), and Disruptor (24 km) rings to test live Applied DPS.</p>
 								</div>
-								<div class="flex items-center gap-2">
+								<div class="ml-auto flex items-center gap-2 shrink-0">
 									<div class="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-center">
 										<div class="text-[9.5px] font-mono uppercase text-emerald-300">Applied DPS</div>
 										<div class="text-base font-mono font-extrabold text-white" x-text="radarAppliedDPS().dps"></div>
@@ -768,6 +779,14 @@ templ TacticalPage(data *service.TacticalViewData) {
 										class="rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 cursor-pointer transition disabled:opacity-50"
 									>
 										<span x-text="duelRunning ? 'Simulating...' : 'Run Simulation'"></span>
+									</button>
+									<button
+										type="button"
+										@click="openLiveArenaModal(true)"
+										title="Launch widescreen 60 fps Live Sandbox against this exact opponent"
+										class="rounded-lg border border-sky-400/55 bg-sky-500/20 px-2.5 py-1.5 text-xs font-bold text-sky-100 hover:bg-sky-500/35 cursor-pointer transition"
+									>
+										▶ Fight Live
 									</button>
 								</div>
 							</div>
@@ -1186,126 +1205,6 @@ templ TacticalPage(data *service.TacticalViewData) {
 											<div class="flex justify-between mb-1"><span class="text-slate-300">Hull</span><span x-text="(gankResult ? gankResult.hull_rem_pct : 0) + '%'"></span></div>
 											<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald-400 transition-all" :style="'width:' + (gankResult ? gankResult.hull_rem_pct : 0) + '%'"></div></div>
 										</div>
-									</div>
-								</div>
-							</div>
-						</div>
-
-						<!-- CARD 4: REAL-TIME 60 FPS LIVE FLIGHT & COMBAT SANDBOX (STANDALONE CARD) -->
-						<div class="tactical-panel flex flex-col rounded-2xl p-4">
-							<div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-								<div>
-									<div class="flex items-center gap-2">
-										<h3 class="text-xs font-bold uppercase tracking-wider text-sky-300">Real-Time 60 fps Live Flight &amp; Combat Sandbox</h3>
-										<span class="rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-mono text-sky-200" x-text="'t = ' + liveElapsedSec + 's'"></span>
-										<span x-show="liveState && liveState.scrammedNow" class="rounded border border-rose-400/50 bg-rose-500/20 px-1.5 py-0.5 text-[9.5px] font-mono font-bold text-rose-200 animate-pulse">MWD SCRAMMED</span>
-									</div>
-									<p class="text-[11px] text-slate-300">Pilot your ship live with EVE flight commands, toggle Prop/Rep/Web/Overheat in real time, and practice kiting or brawling risk-free.</p>
-								</div>
-								<div class="flex items-center gap-1.5">
-									<button
-										type="button"
-										@click="liveSpeedMult = liveSpeedMult === 1 ? 2 : 1"
-										class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-mono font-bold text-slate-200 hover:border-sky-400/50 cursor-pointer transition"
-										x-text="liveSpeedMult + '× Speed'"
-									></button>
-									<button
-										type="button"
-										@click="toggleLiveArena()"
-										:class="liveRunning ? 'border-amber-400/60 bg-amber-500/25 text-amber-100' : 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'"
-										class="rounded-lg border px-3 py-1 text-xs font-bold cursor-pointer transition"
-										x-text="liveRunning ? '⏸ Pause' : (liveFinished ? '↻ Replay' : '▶ Start Live Combat')"
-									></button>
-									<button
-										type="button"
-										@click="resetLiveArena()"
-										class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer transition"
-									>Reset</button>
-								</div>
-							</div>
-
-							<!-- 60 fps Live Tactical Flight Canvas -->
-							<div class="h-[320px] w-full overflow-hidden rounded-xl border border-sky-500/30 bg-slate-950/90">
-								<canvas x-ref="liveArenaCanvas" class="h-full w-full block"></canvas>
-							</div>
-
-							<!-- EVE Flight Commands + Live Module Rack -->
-							<div class="mt-3 flex flex-wrap items-center justify-between gap-2">
-								<!-- Flight Commands -->
-								<div class="flex flex-wrap items-center gap-1 text-[10.5px] font-mono">
-									<span class="text-slate-400 mr-1 uppercase text-[9.5px]">Helm:</span>
-									<template x-for="cmd in [{k:'approach',l:'Approach'},{k:'orbit_5',l:'Orbit 5km'},{k:'orbit_12',l:'Orbit 12km'},{k:'orbit_22',l:'Orbit 22km'},{k:'keep_range',l:'Keep Range'},{k:'burn_away',l:'Burn Away'}]" :key="cmd.k">
-										<button
-											type="button"
-											@click="setLiveCommand(cmd.k)"
-											:class="liveCommand === cmd.k ? 'border-sky-400 bg-sky-500/25 text-white' : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-slate-500'"
-											class="rounded-md border px-2 py-1 font-semibold cursor-pointer transition"
-											x-text="cmd.l"
-										></button>
-									</template>
-								</div>
-
-								<!-- Live Module Toggles -->
-								<div class="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono">
-									<button
-										type="button"
-										@click="livePropOn = !livePropOn"
-										:class="livePropOn ? 'border-sky-400/70 bg-sky-500/20 text-sky-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
-										class="rounded-md border px-2 py-1 font-bold cursor-pointer transition"
-									>Prop</button>
-									<button
-										type="button"
-										@click="liveRepOn = !liveRepOn"
-										:class="liveRepOn ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
-										class="rounded-md border px-2 py-1 font-bold cursor-pointer transition"
-									>Rep</button>
-									<button
-										type="button"
-										@click="liveWebOn = !liveWebOn"
-										:class="liveWebOn ? 'border-amber-400/70 bg-amber-500/20 text-amber-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
-										class="rounded-md border px-2 py-1 font-bold cursor-pointer transition"
-									>Web</button>
-									<button
-										type="button"
-										@click="if (!liveBurnedOut) liveOverheat = !liveOverheat"
-										:disabled="liveBurnedOut"
-										:class="liveOverheat ? 'border-rose-400 bg-rose-500/30 text-white animate-pulse' : 'border-slate-700 bg-slate-950/60 text-slate-300'"
-										class="rounded-md border px-2 py-1 font-bold cursor-pointer transition disabled:opacity-40"
-										x-text="liveBurnedOut ? 'Burned Out' : ('🔥 Heat ' + Math.round(liveHeatPct) + '%')"
-									></button>
-								</div>
-							</div>
-
-							<!-- Live Telemetry & Real-Time Shield/Armor/Hull/Cap/Enemy Bars -->
-							<div x-show="liveState" class="mt-3 rounded-xl border border-slate-700/70 bg-slate-950/75 p-3 space-y-2.5">
-								<div class="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono text-slate-300">
-									<span>Range: <strong class="text-amber-300" x-text="(liveState ? liveState.distKM : 0) + ' km'"></strong></span>
-									<span>Transversal: <strong class="text-sky-300" x-text="(liveState ? liveState.transversalMS : 0) + ' m/s'"></strong></span>
-									<span>Angular: <strong class="text-violet-300" x-text="(liveState ? liveState.angularRadS : 0) + ' rad/s'"></strong></span>
-									<span>You: <strong class="text-emerald-300" x-text="(liveState ? liveState.pilotAppliedDPS : 0) + ' DPS'"></strong></span>
-									<span>Hostile: <strong class="text-rose-300" x-text="(liveState ? liveState.enemyAppliedDPS : 0) + ' DPS'"></strong></span>
-								</div>
-
-								<div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px] font-mono">
-									<div>
-										<div class="flex justify-between mb-0.5"><span class="text-sky-300">Shield</span><span x-text="liveState ? (Math.round(liveState.pilot.shield / Math.max(1, liveState.pilot.maxShield) * 100) + '%') : '100%'"></span></div>
-										<div class="h-1.5 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-sky-400" :style="'width:' + (liveState ? (liveState.pilot.shield / Math.max(1, liveState.pilot.maxShield) * 100) : 100) + '%'"></div></div>
-									</div>
-									<div>
-										<div class="flex justify-between mb-0.5"><span class="text-amber-300">Armor</span><span x-text="liveState ? (Math.round(liveState.pilot.armor / Math.max(1, liveState.pilot.maxArmor) * 100) + '%') : '100%'"></span></div>
-										<div class="h-1.5 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-amber-400" :style="'width:' + (liveState ? (liveState.pilot.armor / Math.max(1, liveState.pilot.maxArmor) * 100) : 100) + '%'"></div></div>
-									</div>
-									<div>
-										<div class="flex justify-between mb-0.5"><span class="text-emerald-300">Hull</span><span x-text="liveState ? (Math.round(liveState.pilot.hull / Math.max(1, liveState.pilot.maxHull) * 100) + '%') : '100%'"></span></div>
-										<div class="h-1.5 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald-400" :style="'width:' + (liveState ? (liveState.pilot.hull / Math.max(1, liveState.pilot.maxHull) * 100) : 100) + '%'"></div></div>
-									</div>
-									<div>
-										<div class="flex justify-between mb-0.5"><span class="text-yellow-300">Cap</span><span x-text="liveState ? (Math.round(liveState.pilot.cap / Math.max(1, liveState.pilot.maxCap) * 100) + '%') : '100%'"></span></div>
-										<div class="h-1.5 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-yellow-400" :style="'width:' + (liveState ? (liveState.pilot.cap / Math.max(1, liveState.pilot.maxCap) * 100) : 100) + '%'"></div></div>
-									</div>
-									<div>
-										<div class="flex justify-between mb-0.5"><span class="text-rose-300 truncate" x-text="liveState ? liveState.enemy.name : 'Hostile'"></span><span x-text="liveState ? (Math.round(liveState.enemy.hp / Math.max(1, liveState.enemy.maxHP) * 100) + '%') : '100%'"></span></div>
-										<div class="h-1.5 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-rose-500" :style="'width:' + (liveState ? (liveState.enemy.hp / Math.max(1, liveState.enemy.maxHP) * 100) : 100) + '%'"></div></div>
 									</div>
 								</div>
 							</div>
@@ -2152,6 +2051,154 @@ templ TacticalPage(data *service.TacticalViewData) {
 						>
 							<span x-text="eftImporting ? 'Hydrating Dogma & Prices...' : 'Import & Mount on Wheel'"></span>
 						</button>
+					</div>
+				</div>
+			</div>
+
+			<!-- WIDESCREEN REAL-TIME 60 FPS LIVE FLIGHT & COMBAT SANDBOX MODAL -->
+			<div
+				x-show="liveModalOpen"
+				x-transition.opacity
+				@keydown.escape.window="if (liveModalOpen) closeLiveArenaModal()"
+				class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5 backdrop-blur-[3px]"
+			>
+				<div class="tactical-panel flex h-[88vh] max-h-[840px] w-[96vw] max-w-6xl flex-col rounded-2xl p-4 shadow-2xl border border-sky-400/35">
+					<!-- Modal Top Bridge Header -->
+					<div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-700/60 shrink-0">
+						<div class="flex flex-wrap items-center gap-2">
+							<h3 class="text-sm font-bold uppercase tracking-wider text-sky-300">Real-Time 60 fps Live Flight &amp; Combat Sandbox</h3>
+							<span class="rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-mono text-sky-200" x-text="'t = ' + liveElapsedSec + 's'"></span>
+							<span x-show="liveState && liveState.scrammedNow" class="rounded border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-mono font-bold text-rose-200 animate-pulse">MWD SCRAMMED</span>
+						</div>
+						<div class="flex flex-wrap items-center gap-1.5">
+							<!-- Quick Opponent Switcher right inside the Bridge -->
+							<select
+								aria-label="Live Opponent"
+								x-model="duelOpponentKey"
+								@change="duelOpponentMode = 'preset'; duelResult = null; resetLiveArena()"
+								class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-slate-100 focus:border-sky-400 focus:outline-none"
+							>
+								<template x-for="op in duelOpponents" :key="'live-op-' + op.key">
+									<option :value="op.key" x-text="op.name"></option>
+								</template>
+							</select>
+							<button
+								type="button"
+								@click="liveSpeedMult = liveSpeedMult === 1 ? 2 : 1"
+								class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-mono font-bold text-slate-200 hover:border-sky-400/50 cursor-pointer transition"
+								x-text="liveSpeedMult + '× Speed'"
+							></button>
+							<button
+								type="button"
+								@click="toggleLiveArena()"
+								:class="liveRunning ? 'border-amber-400/60 bg-amber-500/25 text-amber-100' : 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'"
+								class="rounded-lg border px-3.5 py-1 text-xs font-bold cursor-pointer transition"
+								x-text="liveRunning ? '⏸ Pause' : (liveFinished ? '↻ Replay' : '▶ Start Combat')"
+							></button>
+							<button
+								type="button"
+								@click="resetLiveArena()"
+								class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer transition"
+							>Reset</button>
+							<button
+								type="button"
+								@click="closeLiveArenaModal()"
+								class="rounded-lg border border-slate-700 bg-slate-900/80 px-2.5 py-1 text-xs font-bold text-slate-300 hover:bg-rose-500/25 hover:text-white cursor-pointer transition"
+								title="Close Live Sandbox (Esc)"
+							>✕</button>
+						</div>
+					</div>
+
+					<!-- Widescreen 60 fps Live Tactical Flight Canvas -->
+					<div class="mt-3 flex-1 min-h-0 w-full overflow-hidden rounded-xl border border-sky-500/35 bg-slate-950/95">
+						<canvas x-ref="liveArenaCanvas" class="h-full w-full block"></canvas>
+					</div>
+
+					<!-- Bottom Tactical Helm, Module Rack & Live Telemetry Dock -->
+					<div class="mt-3 shrink-0 space-y-2.5">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<!-- EVE Helm Flight Commands -->
+							<div class="flex flex-wrap items-center gap-1 text-[11px] font-mono">
+								<span class="text-slate-400 mr-1 uppercase text-[10px]">Helm:</span>
+								<template x-for="cmd in [{k:'approach',l:'Approach'},{k:'orbit_5',l:'Orbit 5km'},{k:'orbit_12',l:'Orbit 12km'},{k:'orbit_22',l:'Orbit 22km'},{k:'keep_range',l:'Keep Range'},{k:'burn_away',l:'Burn Away'}]" :key="'m-' + cmd.k">
+									<button
+										type="button"
+										@click="setLiveCommand(cmd.k)"
+										:class="liveCommand === cmd.k ? 'border-sky-400 bg-sky-500/25 text-white shadow-[0_0_10px_rgba(56,189,248,0.25)]' : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-slate-500'"
+										class="rounded-md border px-2.5 py-1 font-semibold cursor-pointer transition"
+										x-text="cmd.l"
+									></button>
+								</template>
+							</div>
+
+							<!-- Live Module Toggles + Enemy EWAR Toggles -->
+							<div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+								<button
+									type="button"
+									@click="livePropOn = !livePropOn"
+									:class="livePropOn ? 'border-sky-400/70 bg-sky-500/20 text-sky-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
+									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition"
+								>Prop</button>
+								<button
+									type="button"
+									@click="liveRepOn = !liveRepOn"
+									:class="liveRepOn ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
+									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition"
+								>Rep</button>
+								<button
+									type="button"
+									@click="liveWebOn = !liveWebOn"
+									:class="liveWebOn ? 'border-amber-400/70 bg-amber-500/20 text-amber-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
+									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition"
+								>Web</button>
+								<button
+									type="button"
+									@click="if (!liveBurnedOut) liveOverheat = !liveOverheat"
+									:disabled="liveBurnedOut"
+									:class="liveOverheat ? 'border-rose-400 bg-rose-500/30 text-white animate-pulse' : 'border-slate-700 bg-slate-950/60 text-slate-300'"
+									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition disabled:opacity-40"
+									x-text="liveBurnedOut ? 'Burned Out' : ('🔥 Heat ' + Math.round(liveHeatPct) + '%')"
+								></button>
+								<span class="mx-1 text-slate-600">|</span>
+								<label class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyWeb" class="accent-sky-400"/><span>E-Web</span></label>
+								<label class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyScram" class="accent-amber-400"/><span>E-Scram</span></label>
+								<label class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyNeut" class="accent-rose-400"/><span>E-Neut</span></label>
+							</div>
+						</div>
+
+						<!-- Live Telemetry & Real-Time Shield/Armor/Hull/Cap/Enemy Bars -->
+						<div x-show="liveState" class="rounded-xl border border-slate-700/70 bg-slate-950/80 p-3 space-y-2.5">
+							<div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
+								<span>Range: <strong class="text-amber-300" x-text="(liveState ? liveState.distKM : 0) + ' km'"></strong></span>
+								<span>Transversal: <strong class="text-sky-300" x-text="(liveState ? liveState.transversalMS : 0) + ' m/s'"></strong></span>
+								<span>Angular: <strong class="text-violet-300" x-text="(liveState ? liveState.angularRadS : 0) + ' rad/s'"></strong></span>
+								<span>You: <strong class="text-emerald-300" x-text="(liveState ? liveState.pilotAppliedDPS : 0) + ' DPS'"></strong></span>
+								<span>Hostile: <strong class="text-rose-300" x-text="(liveState ? liveState.enemyAppliedDPS : 0) + ' DPS'"></strong></span>
+							</div>
+
+							<div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-[10.5px] font-mono">
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-sky-300">Shield</span><span x-text="liveState ? (Math.round(liveState.pilot.shield / Math.max(1, liveState.pilot.maxShield) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-sky-400" :style="'width:' + (liveState ? (liveState.pilot.shield / Math.max(1, liveState.pilot.maxShield) * 100) : 100) + '%'"></div></div>
+								</div>
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-amber-300">Armor</span><span x-text="liveState ? (Math.round(liveState.pilot.armor / Math.max(1, liveState.pilot.maxArmor) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-amber-400" :style="'width:' + (liveState ? (liveState.pilot.armor / Math.max(1, liveState.pilot.maxArmor) * 100) : 100) + '%'"></div></div>
+								</div>
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-emerald-300">Hull</span><span x-text="liveState ? (Math.round(liveState.pilot.hull / Math.max(1, liveState.pilot.maxHull) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald-400" :style="'width:' + (liveState ? (liveState.pilot.hull / Math.max(1, liveState.pilot.maxHull) * 100) : 100) + '%'"></div></div>
+								</div>
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-yellow-300">Capacitor</span><span x-text="liveState ? (Math.round(liveState.pilot.cap / Math.max(1, liveState.pilot.maxCap) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-yellow-400" :style="'width:' + (liveState ? (liveState.pilot.cap / Math.max(1, liveState.pilot.maxCap) * 100) : 100) + '%'"></div></div>
+								</div>
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-rose-300 truncate" x-text="liveState ? liveState.enemy.name : 'Hostile'"></span><span x-text="liveState ? (Math.round(liveState.enemy.hp / Math.max(1, liveState.enemy.maxHP) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-rose-500" :style="'width:' + (liveState ? (liveState.enemy.hp / Math.max(1, liveState.enemy.maxHP) * 100) : 100) + '%'"></div></div>
+								</div>
+							</div>
+						</div>
 					</div>
 				</div>
 			</div>
