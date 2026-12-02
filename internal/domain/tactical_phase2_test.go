@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestSimulateDuelTimeline_VictoryAndDefeat(t *testing.T) {
 	strongSim := &FitSimulationResult{
@@ -70,5 +73,135 @@ func TestAnalyzeCombatLog_HitQualityAndTopThreat(t *testing.T) {
 	}
 	if len(res.EWARTags) == 0 {
 		t.Errorf("expected Capacitor Neutralizer EWAR tag")
+	}
+}
+
+func TestCCPCombatArena_FormulasAndFixes(t *testing.T) {
+	// 1. Verify CCP Turret Wrecking Shot Average Damage Multiplier
+	if got := ccpTurretAvgDamageMult(1.0); math.Abs(got-1.01505) > 0.001 {
+		t.Errorf("expected CCP avg turret mult at P=1.0 to be ~1.015, got %.5f", got)
+	}
+	if got := ccpTurretAvgDamageMult(0.5); math.Abs(got-0.39505) > 0.001 {
+		t.Errorf("expected CCP avg turret mult at P=0.5 to be ~0.395, got %.5f", got)
+	}
+
+	// 2. Verify CCP Missile Application reacts to BOTH target signature and target speed
+	slowApp := ccpMissileApplication(120, 100, 140, 100, 0.682)
+	fastApp := ccpMissileApplication(120, 1400, 140, 100, 0.682)
+	if !(fastApp < slowApp*0.5) {
+		t.Errorf("expected fast target missile application (%.3f) to be far below slow target (%.3f)", fastApp, slowApp)
+	}
+
+	// 3. Verify EnemyWeb bug is FIXED (enemy web must NOT buff pilot applied DPS)
+	baseSim := &FitSimulationResult{
+		Shield:               DefenseLayerStats{RawHP: 2000, Resists: ResistanceProfile{EM: 0, Thermal: 50, Kinetic: 50, Explosive: 50}},
+		Armor:                DefenseLayerStats{RawHP: 4000, Resists: ResistanceProfile{EM: 50, Thermal: 50, Kinetic: 50, Explosive: 50}},
+		Structure:            DefenseLayerStats{RawHP: 2000, Resists: ResistanceProfile{EM: 33, Thermal: 33, Kinetic: 33, Explosive: 33}},
+		ActiveArmorRepHPs:    120,
+		PassiveShieldPeakHPs: 10,
+		Capacitor:            CapacitorStats{CapacityGJ: 1800, PeakRechargeGJs: 35, ActiveDrainGJs: 12, Stable: true},
+		Offense: OffenseStats{
+			TurretDPS: 400, TotalDPS: 400, OptimalRangeKM: 10, FalloffRangeKM: 6, TurretTracking: 25,
+		},
+		Navigation: NavigationStats{
+			MaxVelocityMS: 1600, ScrammedVelocityMS: 320, HasActiveMWD: true,
+			SignatureRadiusM: 600, ScrammedSignatureM: 125,
+		},
+	}
+	noWebRes := SimulateDuelTimeline(baseSim, DuelSimRequest{OpponentKey: "pvp_brawler", RangeKM: 8, EnemyWeb: false})
+	enemyWebRes := SimulateDuelTimeline(baseSim, DuelSimRequest{OpponentKey: "pvp_brawler", RangeKM: 8, EnemyWeb: true})
+	if enemyWebRes.PilotAppliedDPS != noWebRes.PilotAppliedDPS {
+		t.Errorf("EnemyWeb must NOT change pilot applied DPS: without=%.1f with=%.1f", noWebRes.PilotAppliedDPS, enemyWebRes.PilotAppliedDPS)
+	}
+
+	// 4. Verify Pilot's own fitted Webifier DOES improve pilot applied DPS inside web range
+	webSim := *baseSim
+	webSim.Offense.HasPilotWeb = true
+	webSim.Offense.PilotWebFactor = 0.60
+	webSim.Offense.PilotWebRangeKM = 10
+	pilotWebRes := SimulateDuelTimeline(&webSim, DuelSimRequest{OpponentKey: "pvp_brawler", RangeKM: 8})
+	if !(pilotWebRes.PilotAppliedDPS > noWebRes.PilotAppliedDPS) {
+		t.Errorf("pilot fitted Webifier should increase applied DPS: base=%.1f withPilotWeb=%.1f", noWebRes.PilotAppliedDPS, pilotWebRes.PilotAppliedDPS)
+	}
+
+	// 5. Verify EnemyScram shuts down MWD (reducing speed to ScrammedVelocityMS and removing sig bloom)
+	scramRes := SimulateDuelTimeline(baseSim, DuelSimRequest{OpponentKey: "pvp_brawler", RangeKM: 8, EnemyScram: true})
+	if scramRes.EnemyAppliedDPS <= 0 {
+		t.Errorf("expected positive enemy applied DPS under scram, got %.1f", scramRes.EnemyAppliedDPS)
+	}
+}
+
+func TestCCPWeaponRangeSkillsAndTrackingComputer(t *testing.T) {
+	shipSpec := &ItemSpecDetail{
+		TypeID:     2006,
+		Name:       "Omen",
+		GroupName:  "Cruiser",
+		IsShip:     true,
+		Slots:      SlotLayout{HighSlots: 5, MidSlots: 3, LowSlots: 6, RigSlots: 3, TurretSlots: 5},
+		Attributes: map[int32]float64{48: 350, 11: 950, 263: 1400, 265: 2000, 9: 1600, 482: 1450, 55: 360000, 37: 230, 552: 135, 70: 0.52},
+	}
+	specs := map[int32]*ItemSpecDetail{
+		3520: {
+			TypeID: 3520, Name: "Heavy Pulse Laser II", TechLevel: 2,
+			Attributes: map[int32]float64{50: 32, 30: 115, 51: 4000, 64: 2.5, 54: 10000, 158: 4000, 160: 0.06875, 620: 125},
+		},
+		1999: {
+			TypeID: 1999, Name: "Tracking Computer II", TechLevel: 2,
+			Attributes: map[int32]float64{50: 30, 30: 1, 351: 10, 349: 15, 767: 15},
+		},
+		29009: {
+			TypeID: 29009, Name: "Optimal Range Script",
+			Attributes: map[int32]float64{},
+		},
+		2410: {
+			TypeID: 2410, Name: "Heavy Missile Launcher II", GroupName: "Missile Launcher Heavy", TechLevel: 2,
+			Attributes: map[int32]float64{50: 40, 30: 95, 51: 8000},
+		},
+		209: {
+			TypeID: 209, Name: "Scourge Heavy Missile",
+			Attributes: map[int32]float64{117: 130, 37: 3750, 281: 8000, 654: 140, 653: 91, 1353: 0.682},
+		},
+	}
+
+	// Turret Lv 0 vs Lv 5: Sharpshooter (+25% optimal) & Trajectory Analysis (+25% falloff)
+	turretFit0 := ShipFit{
+		ShipTypeID: 2006, SkillProfile: SkillProfileAll0,
+		Modules: []FitModuleSlot{{SlotKind: SlotHigh, SlotIndex: 0, TypeID: 3520, State: ModuleActive}},
+	}
+	turretFit5 := turretFit0
+	turretFit5.SkillProfile = SkillProfileAll5
+	sim0 := ComputeFitSimulation(turretFit0, shipSpec, specs, "Jita 4-4")
+	sim5 := ComputeFitSimulation(turretFit5, shipSpec, specs, "Jita 4-4")
+	if math.Abs(sim0.Offense.OptimalRangeKM-10.0) > 0.1 || math.Abs(sim5.Offense.OptimalRangeKM-12.5) > 0.1 {
+		t.Errorf("expected Sharpshooter optimal 10.0 -> 12.5 km, got %.2f -> %.2f km", sim0.Offense.OptimalRangeKM, sim5.Offense.OptimalRangeKM)
+	}
+	if math.Abs(sim0.Offense.FalloffRangeKM-4.0) > 0.1 || math.Abs(sim5.Offense.FalloffRangeKM-5.0) > 0.1 {
+		t.Errorf("expected Trajectory Analysis falloff 4.0 -> 5.0 km, got %.2f -> %.2f km", sim0.Offense.FalloffRangeKM, sim5.Offense.FalloffRangeKM)
+	}
+
+	// Tracking Computer II + Optimal Range Script (+20% optimal, +30% falloff, +0% tracking)
+	tcFit := turretFit5
+	tcFit.Modules = append(tcFit.Modules, FitModuleSlot{
+		SlotKind: SlotMid, SlotIndex: 0, TypeID: 1999, ChargeTypeID: 29009, State: ModuleActive,
+	})
+	simTC := ComputeFitSimulation(tcFit, shipSpec, specs, "Jita 4-4")
+	if math.Abs(simTC.Offense.OptimalRangeKM-15.0) > 0.1 {
+		t.Errorf("expected TC II + Optimal Range Script optimal 15.0 km, got %.2f km", simTC.Offense.OptimalRangeKM)
+	}
+	if math.Abs(simTC.Offense.TurretTracking-sim5.Offense.TurretTracking) > 0.05 {
+		t.Errorf("expected Optimal Range Script not to boost tracking: base=%.2f scripted=%.2f", sim5.Offense.TurretTracking, simTC.Offense.TurretTracking)
+	}
+
+	// Missile Lv 0 (30 km) vs Lv 5 (30 * 1.5 * 1.5 = 67.5 km) via Missile Bombardment + Projection
+	mFit0 := ShipFit{
+		ShipTypeID: 2006, SkillProfile: SkillProfileAll0,
+		Modules: []FitModuleSlot{{SlotKind: SlotHigh, SlotIndex: 0, TypeID: 2410, ChargeTypeID: 209, State: ModuleActive}},
+	}
+	mFit5 := mFit0
+	mFit5.SkillProfile = SkillProfileAll5
+	ms0 := ComputeFitSimulation(mFit0, shipSpec, specs, "Jita 4-4")
+	ms5 := ComputeFitSimulation(mFit5, shipSpec, specs, "Jita 4-4")
+	if math.Abs(ms0.Offense.MissileRangeKM-30.0) > 0.2 || math.Abs(ms5.Offense.MissileRangeKM-67.5) > 0.2 {
+		t.Errorf("expected Missile Bombardment+Projection range 30.0 -> 67.5 km, got %.2f -> %.2f km", ms0.Offense.MissileRangeKM, ms5.Offense.MissileRangeKM)
 	}
 }

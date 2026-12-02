@@ -1228,30 +1228,86 @@
 
 			// =================================================================
 			// Interactive 2D Tactical Range & Orbit Radar Sandbox (HTML5 Canvas)
+			// Synchronized 1:1 with backend CCP EVE Online Combat Arena formulas
 			// =================================================================
+			ccpTurretHitChance(distKM, optKM, fallKM, trackingScore, angularRadS, targetSigM) {
+				const tr = trackingScore > 0 ? trackingScore : 35.0;
+				const sig = Math.max(targetSigM || 125, 15.0);
+				const trackTerm = (angularRadS * 40000.0) / (tr * sig);
+				const rangeTerm = distKM > optKM ? (distKM - optKM) / Math.max(fallKM, 0.5) : 0.0;
+				return Math.pow(0.5, trackTerm * trackTerm + rangeTerm * rangeTerm);
+			},
+
+			ccpTurretAvgDamageMult(p) {
+				if (p <= 0) return 0;
+				const clamped = Math.min(1.0, p);
+				if (clamped <= 0.01) return 3.0 * clamped;
+				return 0.03 + (clamped - 0.01) * ((clamped + 0.99) / 2.0);
+			},
+
+			ccpMissileApplication(targetSigM, targetSpeedMS, expRadiusM, expVelMS, drf) {
+				const eRad = expRadiusM > 0 ? expRadiusM : 140.0;
+				const eVel = expVelMS > 0 ? expVelMS : 100.0;
+				const factor = drf > 0 ? drf : 0.682;
+				const sigRatio = Math.max(targetSigM || 125, 15.0) / eRad;
+				let app = Math.min(1.0, sigRatio);
+				if (targetSpeedMS > 1.0) {
+					const velTerm = Math.pow(sigRatio * (eVel / targetSpeedMS), factor);
+					if (velTerm < app) app = velTerm;
+				}
+				return Math.max(0, Math.min(1.0, app));
+			},
+
 			radarAppliedDPS() {
 				if (!this.sim || !this.sim.offense) return { dps: 0, hitPct: 0, ttk: '—' };
 				const off = this.sim.offense;
 				const d = this.radarTargetDistKM;
-				const opt = Math.max(off.optimal_range_km || 12, 1);
-				const fall = Math.max(off.falloff_range_km || 8, 1);
+				const sig = Math.max(this.radarTargetSigM || 125, 15);
+				let effSpeed = Math.max(this.radarTargetSpeedMS || 0, 0);
 
-				let rangeFactor = 1.0;
-				if (d > opt) {
-					const r = (d - opt) / fall;
-					rangeFactor = Math.pow(0.5, r * r);
+				// Apply pilot's own fitted Stasis Webifier when target is inside web optimal range
+				if (off.has_pilot_web && off.pilot_web_factor > 0) {
+					const webRange = off.pilot_web_range_km > 0 ? off.pilot_web_range_km : 10;
+					if (d <= webRange) {
+						effSpeed *= (1.0 - off.pilot_web_factor);
+					}
 				}
-				// Transversal tracking penalty approximation
-				const angular = this.radarTargetSpeedMS / Math.max(d * 1000, 1000);
-				const trackingPenalty = Math.max(0.18, 1.0 - Math.min(0.75, angular * 3.2 * (125 / Math.max(this.radarTargetSigM, 25))));
-				const turretApp = (off.turret_dps || 0) * rangeFactor * trackingPenalty;
-				const missileApp = d <= Math.max(opt, 32) ? (off.missile_dps || 0) * Math.min(1.0, this.radarTargetSigM / 90) : 0;
-				const droneApp = d <= 55 ? (off.drone_dps || 0) : 0;
+
+				// 1. Turrets (official CCP hit-chance + wrecking shot average multiplier)
+				let turretApp = 0;
+				if ((off.turret_dps || 0) > 0) {
+					const opt = Math.max(off.optimal_range_km || 1, 1);
+					const fall = Math.max(off.falloff_range_km || 0.5, 0.5);
+					const angular = effSpeed / Math.max(d * 1000, 1000);
+					const hitP = this.ccpTurretHitChance(d, opt, fall, off.turret_tracking, angular, sig);
+					turretApp = off.turret_dps * this.ccpTurretAvgDamageMult(hitP);
+				}
+
+				// 2. Missiles (actual flight range + CCP explosion radius/velocity/DRF)
+				let missileApp = 0;
+				if ((off.missile_dps || 0) > 0) {
+					const mRange = off.missile_range_km > 0 ? off.missile_range_km : Math.max(off.optimal_range_km || 28, 28);
+					if (d <= mRange) {
+						missileApp = off.missile_dps * this.ccpMissileApplication(sig, effSpeed, off.missile_exp_radius_m, off.missile_exp_vel_ms, off.missile_drf);
+					}
+				}
+
+				// 3. Drones (official Drone Control Range + close-orbit drone tracking)
+				let droneApp = 0;
+				if ((off.drone_dps || 0) > 0) {
+					const dRange = off.drone_range_km > 0 ? off.drone_range_km : 45;
+					if (d <= dRange) {
+						const droneHit = this.ccpTurretHitChance(1.5, 2.5, 2.5, 85.0, effSpeed / 1500.0, sig);
+						droneApp = off.drone_dps * this.ccpTurretAvgDamageMult(droneHit);
+					}
+				}
+
 				const total = Math.round((turretApp + missileApp + droneApp) * 10) / 10;
 				const maxBase = Math.max(off.total_dps || 1, 1);
 				const hitPct = Math.min(100, Math.round((total / maxBase) * 100));
-				const dummyTargetEHP = 18000;
-				const ttk = total > 1 ? Math.round(dummyTargetEHP / total) + 's' : '∞';
+				const activeOp = (this.duelOpponents || []).find((o) => o.key === this.duelOpponentKey);
+				const targetEHP = (activeOp && activeOp.total_ehp) || 18000;
+				const ttk = total > 1 ? Math.round(targetEHP / total) + 's' : '∞';
 				return { dps: total, hitPct, ttk };
 			},
 
@@ -1350,13 +1406,30 @@
 					ctx.restore();
 				};
 
-				const optKM = (this.sim && this.sim.offense && this.sim.offense.optimal_range_km) || 14;
-				const fallKM = (this.sim && this.sim.offense && this.sim.offense.falloff_range_km) || 8;
+				const off = (this.sim && this.sim.offense) || {};
+				const optKM = off.optimal_range_km || 0;
+				const fallKM = off.falloff_range_km || 0;
+				const missileKM = off.missile_range_km || 0;
+				const droneKM = off.drone_range_km || 0;
+
 				drawRing(9, 'rgba(244, 63, 94, 0.55)', [3, 3], 'SCRAM 9km');
 				drawRing(24, 'rgba(251, 191, 36, 0.45)', [5, 4], 'POINT 24km');
-				drawRing(optKM, 'rgba(52, 211, 153, 0.85)', [], 'OPTIMAL ' + optKM + 'km');
-				if (fallKM > 0) {
-					drawRing(optKM + fallKM, 'rgba(56, 189, 248, 0.60)', [6, 4], 'FALLOFF');
+
+				if (off.has_pilot_web && (off.pilot_web_range_km || 0) > 0) {
+					drawRing(off.pilot_web_range_km, 'rgba(251, 146, 60, 0.72)', [2, 3], 'WEB ' + off.pilot_web_range_km + 'km');
+				}
+				if ((off.turret_dps || 0) > 0 && optKM > 0) {
+					drawRing(optKM, 'rgba(52, 211, 153, 0.85)', [], 'OPTIMAL ' + optKM + 'km');
+					if (fallKM > 0) {
+						const totalFall = Math.round((optKM + fallKM) * 10) / 10;
+						drawRing(totalFall, 'rgba(56, 189, 248, 0.60)', [6, 4], 'FALLOFF ' + totalFall + 'km');
+					}
+				}
+				if ((off.missile_dps || 0) > 0 && missileKM > 0) {
+					drawRing(missileKM, 'rgba(16, 185, 129, 0.85)', [], 'MISSILE ' + missileKM + 'km');
+				}
+				if ((off.drone_dps || 0) > 0 && droneKM > 0) {
+					drawRing(droneKM, 'rgba(167, 139, 250, 0.70)', [4, 4], 'DRONE ' + droneKM + 'km');
 				}
 
 				// Pilot ship center beacon

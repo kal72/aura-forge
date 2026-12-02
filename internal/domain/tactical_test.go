@@ -193,9 +193,9 @@ func TestComputeFitSimulation_CapBoosterAndChargeModifiers(t *testing.T) {
 	resNoCap := ComputeFitSimulation(fitNoCap, ship, specs, "Jita 4-4")
 	resWithCap := ComputeFitSimulation(fitWithCap, ship, specs, "Jita 4-4")
 
-	// Scorch M applies 1.5x optimal range multiplier (12km * 1.5 = 18km)
-	if math.Abs(resNoCap.Offense.OptimalRangeKM-18.0) > 0.1 {
-		t.Fatalf("expected OptimalRangeKM=18.0 with Scorch M, got %.2f", resNoCap.Offense.OptimalRangeKM)
+	// Scorch M (1.5x) + Sharpshooter V (+25%): 12km * 1.5 * 1.25 = 22.5km
+	if math.Abs(resNoCap.Offense.OptimalRangeKM-22.5) > 0.1 {
+		t.Fatalf("expected OptimalRangeKM=22.5 with Scorch M + Sharpshooter V, got %.2f", resNoCap.Offense.OptimalRangeKM)
 	}
 	// Cap Booster 800 (80 GJ/s injection) must noticeably lower net cap drain
 	if resWithCap.Capacitor.ActiveDrainGJs >= resNoCap.Capacitor.ActiveDrainGJs {

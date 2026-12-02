@@ -152,32 +152,44 @@ type CapacitorStats struct {
 	FormattedTime   string  `json:"formatted_time"`
 }
 
-// OffenseStats holds weapon + drone DPS, volley, and damage type breakdown.
+// OffenseStats holds weapon + drone DPS, volley, damage mix, and CCP Combat Arena application stats.
 type OffenseStats struct {
-	TurretDPS      float64       `json:"turret_dps"`
-	MissileDPS     float64       `json:"missile_dps"`
-	DroneDPS       float64       `json:"drone_dps"`
-	TotalDPS       float64       `json:"total_dps"`
-	AlphaVolley    float64       `json:"alpha_volley"`
-	OptimalRangeKM float64       `json:"optimal_range_km"`
-	FalloffRangeKM float64       `json:"falloff_range_km"`
-	DamageMix      DamageProfile `json:"damage_mix"`
+	TurretDPS         float64       `json:"turret_dps"`
+	MissileDPS        float64       `json:"missile_dps"`
+	DroneDPS          float64       `json:"drone_dps"`
+	TotalDPS          float64       `json:"total_dps"`
+	AlphaVolley       float64       `json:"alpha_volley"`
+	OptimalRangeKM    float64       `json:"optimal_range_km"`
+	FalloffRangeKM    float64       `json:"falloff_range_km"`
+	TurretTracking    float64       `json:"turret_tracking"`      // CCP tracking speed (rad/s at 40,000m sig res)
+	MissileRangeKM    float64       `json:"missile_range_km"`     // Actual missile flight range (velocity * flight time)
+	MissileExpRadiusM float64       `json:"missile_exp_radius_m"` // Missile explosion radius (attr 654)
+	MissileExpVelMS   float64       `json:"missile_exp_vel_ms"`   // Missile explosion velocity (attr 653)
+	MissileDRF        float64       `json:"missile_drf"`          // Missile damage reduction factor (attr 1353)
+	DroneRangeKM      float64       `json:"drone_range_km"`       // Official Drone Control Range (20km + 5km/lvl + DLA)
+	HasPilotWeb       bool          `json:"has_pilot_web"`        // Active/Overheated Stasis Webifier fitted on pilot ship
+	PilotWebFactor    float64       `json:"pilot_web_factor"`     // Speed reduction fraction (e.g. 0.55..0.60)
+	PilotWebRangeKM   float64       `json:"pilot_web_range_km"`   // Stasis Webifier optimal range (km)
+	DamageMix         DamageProfile `json:"damage_mix"`
 }
 
 // NavigationStats holds propulsion, agility, warp, and cargo metrics.
 type NavigationStats struct {
-	MaxVelocityMS    float64 `json:"max_velocity_ms"`
-	WarpSpeedAUS     float64 `json:"warp_speed_aus"`
-	InertiaModifier  float64 `json:"inertia_modifier"`
-	MassKG           float64 `json:"mass_kg"`
-	AlignTimeSeconds float64 `json:"align_time_seconds"`
-	AlignRating      string  `json:"align_rating"` // INSTA-WARP | AGILE | STANDARD | HEAVY
-	SignatureRadiusM float64 `json:"signature_radius_m"`
-	CargoCapacityM3  float64 `json:"cargo_capacity_m3"`
-	DroneBandwidth   float64 `json:"drone_bandwidth"`
+	MaxVelocityMS      float64 `json:"max_velocity_ms"`
+	ScrammedVelocityMS float64 `json:"scrammed_velocity_ms"` // Velocity when MWD is shut down by Warp Scrambler
+	HasActiveMWD       bool    `json:"has_active_mwd"`
+	WarpSpeedAUS       float64 `json:"warp_speed_aus"`
+	InertiaModifier    float64 `json:"inertia_modifier"`
+	MassKG             float64 `json:"mass_kg"`
+	AlignTimeSeconds   float64 `json:"align_time_seconds"`
+	AlignRating        string  `json:"align_rating"` // INSTA-WARP | AGILE | STANDARD | HEAVY
+	SignatureRadiusM   float64 `json:"signature_radius_m"`
+	ScrammedSignatureM float64 `json:"scrammed_signature_m"` // Signature radius with MWD bloom removed
+	CargoCapacityM3    float64 `json:"cargo_capacity_m3"`
+	DroneBandwidth     float64 `json:"drone_bandwidth"`
 	DroneBandwidthUsed float64 `json:"drone_bandwidth_used"`
-	DroneBayM3       float64 `json:"drone_bay_m3"`
-	DroneBayUsedM3   float64 `json:"drone_bay_used_m3"`
+	DroneBayM3         float64 `json:"drone_bay_m3"`
+	DroneBayUsedM3     float64 `json:"drone_bay_used_m3"`
 }
 
 // ReadinessFinding represents one beginner-friendly diagnostic warning or pass check.
@@ -206,10 +218,13 @@ type FitSimulationResult struct {
 	Shield            DefenseLayerStats  `json:"shield"`
 	Armor             DefenseLayerStats  `json:"armor"`
 	Structure         DefenseLayerStats  `json:"structure"`
-	TotalRawHP        float64            `json:"total_raw_hp"`
-	TotalEHP          float64            `json:"total_ehp"`
-	SustainedTankEHPs float64            `json:"sustained_tank_ehps"`
-	Capacitor         CapacitorStats     `json:"capacitor"`
+	TotalRawHP           float64            `json:"total_raw_hp"`
+	TotalEHP             float64            `json:"total_ehp"`
+	SustainedTankEHPs    float64            `json:"sustained_tank_ehps"`
+	ActiveShieldRepHPs   float64            `json:"active_shield_rep_hps"`
+	ActiveArmorRepHPs    float64            `json:"active_armor_rep_hps"`
+	PassiveShieldPeakHPs float64            `json:"passive_shield_peak_hps"`
+	Capacitor            CapacitorStats     `json:"capacitor"`
 	Offense           OffenseStats       `json:"offense"`
 	Navigation        NavigationStats    `json:"navigation"`
 	TargetFaction     PvEFactionPreset   `json:"target_faction"`
@@ -386,35 +401,54 @@ func ComputeFitSimulationWithSkills(
 		armorResistMods  [4][]float64
 		turretDmgMods    []float64 // Gyrostabilizer / Heat Sink / Magnetic Field Stabilizer (turrets only)
 		turretRofMods    []float64
+		turretOptMods    []float64 // Tracking Computer / Tracking Enhancer / Locus Rigs (optimal range)
+		turretFallMods   []float64 // Tracking Computer / Tracking Enhancer (falloff range)
+		turretTrackMods  []float64 // Tracking Computer / Tracking Enhancer (tracking speed)
 		missileDmgMods   []float64 // Ballistic Control System / Warhead Rigs (missiles only)
 		missileRofMods   []float64
+		missileRangeMods []float64 // Missile Guidance Computer / Enhancer (range)
 		droneDmgMods     []float64 // Drone Damage Amplifier (drones only)
 		speedMods        []float64
 		inertiaMods      []float64
 		shieldFlatHP     float64 // Shield Extenders
 		armorFlatHP      float64 // Armor Plates
-		shieldPctMods    []float64
-		armorPctMods     []float64
-		propulsion       []struct{ speedFactor, thrust, heat float64 }
-		missileRangeKM   float64
+		shieldPctMods []float64
+		armorPctMods  []float64
+		propulsion    []struct {
+			speedFactor, thrust, heat float64
+			isMWD                     bool
+		}
+		missileRangeKM float64
 	)
 
 	var (
-		cpuUsed, pgUsed, calibUsed float64
-		turretsUsed, launchersUsed int
-		activeCapDrain             float64
-		capInjectionGJs            float64
-		shieldBoostHPs             float64
-		armorRepHPs                float64
-		turretDPS, missileDPS      float64
-		alphaVolley                float64
-		alphaTurret, alphaMissile  float64
-		bestOptimalKM              float64
-		bestFalloffKM              float64
-		dmgEM, dmgTh, dmgKi, dmgEx float64
-		modulesCostISK             float64
-		cpuBonusPct, pgBonusPct    float64
-		dcApplied                  bool
+		cpuUsed, pgUsed, calibUsed   float64
+		turretsUsed, launchersUsed   int
+		activeCapDrain               float64
+		capInjectionGJs              float64
+		shieldBoostHPs               float64
+		armorRepHPs                  float64
+		turretDPS, missileDPS        float64
+		alphaVolley                  float64
+		alphaTurret, alphaMissile    float64
+		bestOptimalKM                float64
+		bestFalloffKM                float64
+		turretTrackingSum            float64
+		turretTrackingWeight         float64
+		missileExpRadSum             float64
+		missileExpVelSum             float64
+		missileDRFSum                float64
+		missileAppWeight             float64
+		droneRangeBonusKM            float64
+		hasPilotWeb                  bool
+		pilotWebFactor               float64
+		pilotWebRangeKM              float64
+		hasActiveMWD                 bool
+		mwdSigBloomM                 float64
+		dmgEM, dmgTh, dmgKi, dmgEx   float64
+		modulesCostISK               float64
+		cpuBonusPct, pgBonusPct      float64
+		dcApplied                    bool
 	)
 
 	for _, mod := range fit.Modules {
@@ -504,17 +538,122 @@ func ComputeFitSimulationWithSkills(
 		}
 
 		// Signature radius & mass penalties (Shield Extenders / MWD / Plates)
+		isMWDMod := strings.Contains(lowerName, "microwarpdrive")
 		if ma[554] > 0 {
 			sigRadius += ma[554]
+			if isMWDMod && (mod.State == ModuleActive || mod.State == ModuleOverheated) {
+				mwdSigBloomM += ma[554]
+			}
+		}
+		if isMWDMod && (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[552] > 0 {
+			// MWD signatureRadiusBonus percentage (attr 552, e.g. +500% -> 5x base bloom)
+			bloom := sigRadius * (ma[552] / 100.0)
+			sigRadius += bloom
+			mwdSigBloomM += bloom
 		}
 		if ma[796] > 0 {
 			mass += ma[796]
 		}
 
+		// Pilot Stasis Webifier detection (for accurate Combat Arena enemy slowdown)
+		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && strings.Contains(lowerName, "webifier") {
+			hasPilotWeb = true
+			wf := math.Abs(ma[20]) / 100.0
+			if wf <= 0 || wf >= 0.95 {
+				wf = 0.55
+				if spec.TechLevel >= 2 {
+					wf = 0.60
+				}
+			}
+			if wf > pilotWebFactor {
+				pilotWebFactor = wf
+			}
+			wr := ma[54] / 1000.0
+			if wr <= 0 {
+				wr = 10.0
+			}
+			if wr > pilotWebRangeKM {
+				pilotWebRangeKM = wr
+			}
+		}
+
+		// Drone Link Augmentor control range bonus (attr 459 droneRangeBonus in meters)
+		if ma[459] > 0 {
+			droneRangeBonusKM += ma[459] / 1000.0
+		}
+
+		// Tracking Computer / Tracking Enhancer (optimal attr 351, falloff attr 349, tracking attr 767)
+		if strings.Contains(lowerName, "tracking computer") || strings.Contains(lowerName, "tracking enhancer") {
+			if mod.State == ModuleActive || mod.State == ModuleOverheated || strings.Contains(lowerName, "tracking enhancer") {
+				optB := ma[351] / 100.0
+				fallB := ma[349] / 100.0
+				trkB := ma[767] / 100.0
+				if optB <= 0 && fallB <= 0 && trkB <= 0 {
+					// Fallback for standard T1/T2 Tracking Computer / Enhancer
+					optB, fallB, trkB = 0.075, 0.15, 0.15
+					if spec.TechLevel >= 2 {
+						optB, fallB, trkB = 0.10, 0.15, 0.15
+					}
+				}
+				if loadedCharge != nil {
+					cn := strings.ToLower(loadedCharge.Name)
+					if strings.Contains(cn, "optimal range script") {
+						optB *= 2.0
+						fallB *= 2.0
+						trkB = 0
+					} else if strings.Contains(cn, "tracking speed script") {
+						trkB *= 2.0
+						optB = 0
+						fallB = 0
+					}
+				}
+				if optB > 0 {
+					turretOptMods = append(turretOptMods, optB)
+				}
+				if fallB > 0 {
+					turretFallMods = append(turretFallMods, fallB)
+				}
+				if trkB > 0 {
+					turretTrackMods = append(turretTrackMods, trkB)
+				}
+			}
+		}
+
+		// Missile Guidance Computer / Missile Guidance Enhancer
+		if strings.Contains(lowerName, "missile guidance") {
+			if mod.State == ModuleActive || mod.State == ModuleOverheated || strings.Contains(lowerName, "enhancer") {
+				velB := ma[547] / 100.0
+				ftB := ma[557] / 100.0
+				if velB <= 0 && ftB <= 0 {
+					velB, ftB = 0.06, 0.06
+				}
+				if loadedCharge != nil {
+					cn := strings.ToLower(loadedCharge.Name)
+					if strings.Contains(cn, "range script") {
+						velB *= 2.0
+						ftB *= 2.0
+					} else if strings.Contains(cn, "precision script") {
+						velB = 0
+						ftB = 0
+					}
+				}
+				combinedRangeB := (1.0+velB)*(1.0+ftB) - 1.0
+				if combinedRangeB > 0 {
+					missileRangeMods = append(missileRangeMods, combinedRangeB)
+				}
+			}
+		}
+
 		// Propulsion (Afterburner / Microwarpdrive): official bonus = speedFactor% x thrust / total ship mass
 		// (resolved after the loop once final hull mass is known)
-		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[20] > 0 {
-			propulsion = append(propulsion, struct{ speedFactor, thrust, heat float64 }{ma[20], ma[567], heatMult})
+		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[20] > 0 && !strings.Contains(lowerName, "webifier") {
+			if isMWDMod {
+				hasActiveMWD = true
+			}
+			propulsion = append(propulsion, struct {
+				speedFactor, thrust, heat float64
+				isMWD                     bool
+			}{ma[20], ma[567], heatMult, isMWDMod})
 		}
 		// Agility mods (Inertial Stabilizers / Nanofiber: attr 169 agilityMultiplier negative %)
 		if ma[169] < 0 {
@@ -684,14 +823,45 @@ func ComputeFitSimulationWithSkills(
 				alphaMissile += volley
 				// Missile range = charge max velocity x flight time (official Dogma attrs 37 / 281), x launcher range bonuses
 				rangeKM := 28.0
-				if loadedCharge != nil && loadedCharge.Attributes[37] > 0 && loadedCharge.Attributes[281] > 0 {
-					rangeKM = (loadedCharge.Attributes[37] * (loadedCharge.Attributes[281] / 1000.0)) / 1000.0
+				expRad := 140.0
+				expVel := 100.0
+				drf := 0.682
+				if loadedCharge != nil {
+					if loadedCharge.Attributes[37] > 0 && loadedCharge.Attributes[281] > 0 {
+						rangeKM = (loadedCharge.Attributes[37] * (loadedCharge.Attributes[281] / 1000.0)) / 1000.0
+					}
+					if loadedCharge.Attributes[654] > 0 {
+						expRad = loadedCharge.Attributes[654]
+					}
+					if loadedCharge.Attributes[653] > 0 {
+						expVel = loadedCharge.Attributes[653]
+					}
+					if loadedCharge.Attributes[1353] > 0 {
+						drf = loadedCharge.Attributes[1353]
+					}
+				} else if strings.Contains(lowerName, "rocket") {
+					rangeKM, expRad, expVel, drf = 10.0, 20.0, 150.0, 0.56
+				} else if strings.Contains(lowerName, "light missile") {
+					rangeKM, expRad, expVel, drf = 38.0, 40.0, 170.0, 0.582
+				} else if strings.Contains(lowerName, "heavy assault") {
+					rangeKM, expRad, expVel, drf = 18.0, 125.0, 102.0, 0.682
+				} else if strings.Contains(lowerName, "cruise") {
+					rangeKM, expRad, expVel, drf = 115.0, 330.0, 68.0, 0.882
+				} else if strings.Contains(lowerName, "torpedo") {
+					rangeKM, expRad, expVel, drf = 30.0, 450.0, 56.0, 0.944
 				}
+				// Missile Bombardment (+10%/lvl flight time) & Missile Projection (+10%/lvl max velocity)
+				rangeKM *= (1.0 + 0.10*skillLevel) * (1.0 + 0.10*skillLevel)
+				// Guided Missile Precision (-5%/lvl exp radius) & Target Navigation Prediction (+10%/lvl exp velocity)
+				expRad *= math.Max(0.5, 1.0-0.05*skillLevel)
+				expVel *= 1.0 + 0.10*skillLevel
+				wDPS := volley / cycleSec
+				missileExpRadSum += expRad * wDPS
+				missileExpVelSum += expVel * wDPS
+				missileDRFSum += drf * wDPS
+				missileAppWeight += wDPS
 				if rangeKM > missileRangeKM {
 					missileRangeKM = rangeKM
-				}
-				if bestOptimalKM < rangeKM {
-					bestOptimalKM = rangeKM
 				}
 			} else if isTurret {
 				turretsUsed++
@@ -722,10 +892,40 @@ func ComputeFitSimulationWithSkills(
 				// Surgical Strike: +3% turret damage per level
 				volley := baseCharge * dmgMult * (1.0 + 0.03*skillLevel) * heatMult
 				alphaVolley += volley
-				turretDPS += volley / cycleSec
+				wDPS := volley / cycleSec
+				turretDPS += wDPS
 				alphaTurret += volley
-				optKM := ma[54] / 1000.0
-				fallKM := ma[158] / 1000.0
+				// Sharpshooter (+5%/lvl Optimal Range) & Trajectory Analysis (+5%/lvl Falloff Range)
+				optKM := (ma[54] / 1000.0) * (1.0 + 0.05*skillLevel)
+				fallKM := (ma[158] / 1000.0) * (1.0 + 0.05*skillLevel)
+				// Official CCP Turret Unified Tracking Score (rad/s * 40,000 / optimalSigRadius) x Motion Prediction (+5%/lvl)
+				sigRes := ma[620]
+				if sigRes <= 0 {
+					switch {
+					case strings.Contains(lowerName, "125mm") || strings.Contains(lowerName, "75mm") || strings.Contains(lowerName, "small") || strings.Contains(lowerName, "light") || strings.Contains(lowerName, "gatling"):
+						sigRes = 40.0
+					case strings.Contains(lowerName, "425mm") || strings.Contains(lowerName, "mega") || strings.Contains(lowerName, "large") || strings.Contains(lowerName, "1400mm") || strings.Contains(lowerName, "800mm") || strings.Contains(lowerName, "tachyon"):
+						sigRes = 400.0
+					default:
+						sigRes = 125.0
+					}
+				}
+				tracking := ma[160]
+				if tracking > 0 && tracking <= 2.0 {
+					// Raw rad/s in SDE -> convert to CCP unified tracking score (at 40,000m sig resolution)
+					tracking = tracking * (40000.0 / sigRes)
+				} else if tracking <= 0 {
+					// Reasonable unified tracking fallback by turret size if SDE attr 160 is absent
+					switch {
+					case sigRes <= 40.0:
+						tracking = 160.0
+					case sigRes >= 400.0:
+						tracking = 8.0
+					default:
+						tracking = 35.0
+					}
+				}
+				tracking *= 1.0 + 0.05*skillLevel
 				if loadedCharge != nil {
 					if loadedCharge.Attributes[120] > 0 {
 						optKM *= loadedCharge.Attributes[120]
@@ -733,7 +933,12 @@ func ComputeFitSimulationWithSkills(
 					if loadedCharge.Attributes[517] > 0 {
 						fallKM *= loadedCharge.Attributes[517]
 					}
+					if loadedCharge.Attributes[244] > 0 {
+						tracking *= loadedCharge.Attributes[244]
+					}
 				}
+				turretTrackingSum += tracking * wDPS
+				turretTrackingWeight += wDPS
 				if optKM > bestOptimalKM {
 					bestOptimalKM = optKM
 				}
@@ -778,12 +983,16 @@ func ComputeFitSimulationWithSkills(
 	armorHP = (armorHP + armorFlatHP) * applyStackedMultipliers(armorPctMods) * (1.0 + 0.05*skillLevel)
 
 	// Propulsion: velocity multiplier = 1 + speedFactor% x thrust / final ship mass
+	var scrammedSpeedMods []float64
 	for _, p := range propulsion {
 		bonus := p.speedFactor / 100.0
 		if p.thrust > 0 && mass > 0 {
 			bonus *= p.thrust / mass
 		}
 		speedMods = append(speedMods, bonus*p.heat)
+		if !p.isMWD {
+			scrammedSpeedMods = append(scrammedSpeedMods, bonus*p.heat)
+		}
 	}
 
 	// Apply official EVE Stacking Penalty to resistances
@@ -834,8 +1043,11 @@ func ComputeFitSimulationWithSkills(
 	missileDPS *= missileDmgAmp * missileRofAmp
 	alphaVolley = alphaTurret*turretDmgAmp + alphaMissile*missileDmgAmp
 
-	// Apply Stacking Penalty to speed & inertia
-	maxVelocity *= applyStackedMultipliers(speedMods)
+	// Apply Stacking Penalty to speed & inertia (and compute Warp Scrambler MWD-off speed/sig)
+	baseVelocity := maxVelocity
+	maxVelocity = baseVelocity * applyStackedMultipliers(speedMods)
+	scrammedVelocity := baseVelocity * applyStackedMultipliers(scrammedSpeedMods)
+	scrammedSig := math.Max(15.0, sigRadius-mwdSigBloomM)
 	if len(inertiaMods) > 0 {
 		sort.Slice(inertiaMods, func(i, j int) bool { return inertiaMods[i] > inertiaMods[j] })
 		for idx, v := range inertiaMods {
@@ -959,12 +1171,42 @@ func ComputeFitSimulationWithSkills(
 		alignRating = "HEAVY"
 	}
 
-	// Damage Mix normalization
+	// Damage Mix normalization & CCP Combat Arena weapon application metrics
 	totalDPS := turretDPS + missileDPS + droneDPS
 	dmgMix := normalizeDamageMix(dmgEM, dmgTh, dmgKi, dmgEx)
 
+	// Apply stacking-penalized Tracking Computer / Enhancer & Missile Guidance bonuses
+	if bestOptimalKM > 0 {
+		bestOptimalKM *= applyStackedMultipliers(turretOptMods)
+	}
+	if bestFalloffKM > 0 {
+		bestFalloffKM *= applyStackedMultipliers(turretFallMods)
+	}
+	if missileRangeKM > 0 {
+		missileRangeKM *= applyStackedMultipliers(missileRangeMods)
+	}
+	// If no turrets are fitted but missiles are fitted, expose missile range as OptimalRangeKM for summary display
+	if turretsUsed == 0 && missileRangeKM > 0 {
+		bestOptimalKM = missileRangeKM
+	}
+
+	turretTracking := 0.0
+	if turretTrackingWeight > 0 {
+		turretTracking = (turretTrackingSum / turretTrackingWeight) * applyStackedMultipliers(turretTrackMods)
+	}
+	missileExpRadius := 0.0
+	missileExpVel := 0.0
+	missileDRF := 0.0
+	if missileAppWeight > 0 {
+		missileExpRadius = missileExpRadSum / missileAppWeight
+		missileExpVel = missileExpVelSum / missileAppWeight
+		missileDRF = missileDRFSum / missileAppWeight
+	}
+	// Official EVE Drone Control Range: 20 km base + 5 km/lvl Drone Avionics + Drone Link Augmentors
+	droneRangeKM := 20.0 + 5.0*skillLevel + droneRangeBonusKM
+
 	// Applied DPS vs Distance curve (0..80 km in 5 km steps)
-	rangeCurve := buildRangeCurve(turretDPS, missileDPS, droneDPS, bestOptimalKM, bestFalloffKM)
+	rangeCurve := buildRangeCurve(turretDPS, missileDPS, droneDPS, bestOptimalKM, bestFalloffKM, missileRangeKM, droneRangeKM)
 
 	cpuGauge := buildResourceGauge(cpuUsed, totalCPU)
 	pgGauge := buildResourceGauge(pgUsed, totalPG)
@@ -985,39 +1227,54 @@ func ComputeFitSimulationWithSkills(
 	missingSkills, lockedKeys := EvaluateFitSkillGaps(fit, shipSpec, itemSpecs, gapCapLevel, liveSkills)
 
 	return &FitSimulationResult{
-		Fit:               fit,
-		Slots:             shipSpec.Slots,
-		Traits:            shipSpec.Traits,
-		CPU:               cpuGauge,
-		Powergrid:         pgGauge,
-		Calibration:       calibGauge,
-		TurretsUsed:       turretsUsed,
-		LaunchersUsed:     launchersUsed,
-		Shield:            shieldLayer,
-		Armor:             armorLayer,
-		Structure:         structLayer,
-		TotalRawHP:        math.Round(totalRawHP),
-		TotalEHP:          math.Round(totalEHP),
-		SustainedTankEHPs: math.Round(sustainedTankEHPs*10) / 10,
-		Capacitor:         capStats,
+		Fit:                  fit,
+		Slots:                shipSpec.Slots,
+		Traits:               shipSpec.Traits,
+		CPU:                  cpuGauge,
+		Powergrid:            pgGauge,
+		Calibration:          calibGauge,
+		TurretsUsed:          turretsUsed,
+		LaunchersUsed:        launchersUsed,
+		Shield:               shieldLayer,
+		Armor:                armorLayer,
+		Structure:            structLayer,
+		TotalRawHP:           math.Round(totalRawHP),
+		TotalEHP:             math.Round(totalEHP),
+		SustainedTankEHPs:    math.Round(sustainedTankEHPs*10) / 10,
+		ActiveShieldRepHPs:   math.Round(shieldBoostHPs*10) / 10,
+		ActiveArmorRepHPs:    math.Round(armorRepHPs*10) / 10,
+		PassiveShieldPeakHPs: math.Round(passiveShieldHPs*10) / 10,
+		Capacitor:            capStats,
 		Offense: OffenseStats{
-			TurretDPS:      math.Round(turretDPS*10) / 10,
-			MissileDPS:     math.Round(missileDPS*10) / 10,
-			DroneDPS:       math.Round(droneDPS*10) / 10,
-			TotalDPS:       math.Round(totalDPS*10) / 10,
-			AlphaVolley:    math.Round(alphaVolley),
-			OptimalRangeKM: math.Round(bestOptimalKM*10) / 10,
-			FalloffRangeKM: math.Round(bestFalloffKM*10) / 10,
-			DamageMix:      dmgMix,
+			TurretDPS:         math.Round(turretDPS*10) / 10,
+			MissileDPS:        math.Round(missileDPS*10) / 10,
+			DroneDPS:          math.Round(droneDPS*10) / 10,
+			TotalDPS:          math.Round(totalDPS*10) / 10,
+			AlphaVolley:       math.Round(alphaVolley),
+			OptimalRangeKM:    math.Round(bestOptimalKM*10) / 10,
+			FalloffRangeKM:    math.Round(bestFalloffKM*10) / 10,
+			TurretTracking:    math.Round(turretTracking*100) / 100,
+			MissileRangeKM:    math.Round(missileRangeKM*10) / 10,
+			MissileExpRadiusM: math.Round(missileExpRadius*10) / 10,
+			MissileExpVelMS:   math.Round(missileExpVel*10) / 10,
+			MissileDRF:        math.Round(missileDRF*1000) / 1000,
+			DroneRangeKM:      math.Round(droneRangeKM*10) / 10,
+			HasPilotWeb:       hasPilotWeb,
+			PilotWebFactor:    math.Round(pilotWebFactor*100) / 100,
+			PilotWebRangeKM:   math.Round(pilotWebRangeKM*10) / 10,
+			DamageMix:         dmgMix,
 		},
 		Navigation: NavigationStats{
 			MaxVelocityMS:      math.Round(maxVelocity),
+			ScrammedVelocityMS: math.Round(scrammedVelocity),
+			HasActiveMWD:       hasActiveMWD,
 			WarpSpeedAUS:       math.Round(warpSpeed*100) / 100,
 			InertiaModifier:    math.Round(inertia*1000) / 1000,
 			MassKG:             mass,
 			AlignTimeSeconds:   math.Round(alignSec*100) / 100,
 			AlignRating:        alignRating,
 			SignatureRadiusM:   math.Round(sigRadius),
+			ScrammedSignatureM: math.Round(scrammedSig),
 			CargoCapacityM3:    math.Round(cargoCap),
 			DroneBandwidth:     droneBW,
 			DroneBandwidthUsed: droneBWUsed,
@@ -1303,26 +1560,34 @@ func normalizeDamageMix(em, th, ki, ex float64) DamageProfile {
 	}
 }
 
-func buildRangeCurve(turretDPS, missileDPS, droneDPS, optKM, fallKM float64) []RangeCurvePoint {
+func buildRangeCurve(turretDPS, missileDPS, droneDPS, optKM, fallKM, missileRangeKM, droneRangeKM float64) []RangeCurvePoint {
 	if optKM <= 0 && turretDPS > 0 {
 		optKM = 12
 	}
 	if fallKM <= 0 && turretDPS > 0 {
 		fallKM = 8
 	}
+	if missileRangeKM <= 0 {
+		missileRangeKM = math.Max(optKM, 28)
+	}
+	if droneRangeKM <= 0 {
+		droneRangeKM = 45
+	}
 	pts := make([]RangeCurvePoint, 0, 17)
 	for d := 0.0; d <= 80.0; d += 5.0 {
 		appTurret := turretDPS
 		if turretDPS > 0 && d > optKM {
 			ratio := (d - optKM) / math.Max(fallKM, 1.0)
-			appTurret = turretDPS * math.Pow(0.5, ratio*ratio)
+			appTurret = turretDPS * ccpTurretAvgDamageMult(math.Pow(0.5, ratio*ratio))
+		} else if turretDPS > 0 {
+			appTurret = turretDPS * ccpTurretAvgDamageMult(1.0)
 		}
 		appMissile := missileDPS
-		if missileDPS > 0 && d > math.Max(optKM, 30) {
+		if missileDPS > 0 && d > missileRangeKM {
 			appMissile = 0
 		}
 		appDrone := droneDPS
-		if droneDPS > 0 && d > 55 {
+		if droneDPS > 0 && d > droneRangeKM {
 			appDrone = 0
 		}
 		pts = append(pts, RangeCurvePoint{
