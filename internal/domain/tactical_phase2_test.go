@@ -205,3 +205,56 @@ func TestCCPWeaponRangeSkillsAndTrackingComputer(t *testing.T) {
 		t.Errorf("expected Missile Bombardment+Projection range 30.0 -> 67.5 km, got %.2f -> %.2f km", ms0.Offense.MissileRangeKM, ms5.Offense.MissileRangeKM)
 	}
 }
+
+func TestCCPTargetingAndSensors(t *testing.T) {
+	shipSpec := &ItemSpecDetail{
+		TypeID:    2006,
+		Name:      "Omen",
+		GroupName: "Cruiser",
+		IsShip:    true,
+		Slots:     SlotLayout{HighSlots: 5, MidSlots: 3, LowSlots: 6, RigSlots: 3, TurretSlots: 5},
+		Attributes: map[int32]float64{
+			48: 350, 11: 950, 263: 1400, 265: 2000, 9: 1600, 482: 1450, 55: 360000, 37: 230, 552: 135, 70: 0.52,
+			76: 50000, 192: 6, 564: 280, 208: 15, // 50km lock, 6 max targets, 280mm scan res, 15 RADAR
+		},
+	}
+	specs := map[int32]*ItemSpecDetail{
+		1952: {
+			TypeID: 1952, Name: "Sensor Booster II", TechLevel: 2,
+			Attributes: map[int32]float64{50: 30, 30: 1, 237: 30, 566: 30, 240: 48},
+		},
+		29011: {
+			TypeID: 29011, Name: "Scan Resolution Script",
+			Attributes: map[int32]float64{},
+		},
+	}
+
+	// Lv 0: 50km range, 2 max locked targets (pilot cap), 280mm scan res, 15 RADAR
+	fit0 := ShipFit{ShipTypeID: 2006, SkillProfile: SkillProfileAll0}
+	s0 := ComputeFitSimulation(fit0, shipSpec, specs, "Jita 4-4")
+	if math.Abs(s0.Targeting.MaxTargetingRangeKM-50.0) > 0.1 || s0.Targeting.MaxLockedTargets != 2 || math.Abs(s0.Targeting.ScanResolutionMM-280.0) > 0.5 || s0.Targeting.SensorType != "RADAR" {
+		t.Errorf("unexpected Lv0 targeting: %+v", s0.Targeting)
+	}
+
+	// Lv 5: Long Range Targeting (+25% -> 62.5km), 6 max locked (ship cap), Signature Analysis (+25% -> 350mm)
+	fit5 := ShipFit{ShipTypeID: 2006, SkillProfile: SkillProfileAll5}
+	s5 := ComputeFitSimulation(fit5, shipSpec, specs, "Jita 4-4")
+	if math.Abs(s5.Targeting.MaxTargetingRangeKM-62.5) > 0.1 || s5.Targeting.MaxLockedTargets != 6 || math.Abs(s5.Targeting.ScanResolutionMM-350.0) > 0.5 {
+		t.Errorf("unexpected Lv5 targeting: %+v", s5.Targeting)
+	}
+
+	// Sensor Booster II + Scan Resolution Script (+60% scan res -> 560mm, +0% target range) + Exotic Weather (+50% -> 840mm)
+	fitSeBo := ShipFit{
+		ShipTypeID:     2006,
+		SkillProfile:   SkillProfileAll5,
+		AbyssalWeather: "exotic",
+		Modules:        []FitModuleSlot{{SlotKind: SlotMid, SlotIndex: 0, TypeID: 1952, ChargeTypeID: 29011, State: ModuleActive}},
+	}
+	sSeBo := ComputeFitSimulation(fitSeBo, shipSpec, specs, "Jita 4-4")
+	if math.Abs(sSeBo.Targeting.ScanResolutionMM-840.0) > 1.0 {
+		t.Errorf("expected SeBo II + Scan Res Script + Exotic weather scan res = 840mm, got %.1fmm", sSeBo.Targeting.ScanResolutionMM)
+	}
+	if math.Abs(sSeBo.Targeting.MaxTargetingRangeKM-62.5) > 0.1 {
+		t.Errorf("expected Scan Resolution Script not to boost targeting range: got %.1fkm", sSeBo.Targeting.MaxTargetingRangeKM)
+	}
+}

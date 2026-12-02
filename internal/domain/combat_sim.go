@@ -192,6 +192,15 @@ type NavigationStats struct {
 	DroneBayUsedM3     float64 `json:"drone_bay_used_m3"`
 }
 
+// TargetingStats holds official CCP EVE Online targeting & sensor metrics.
+type TargetingStats struct {
+	MaxTargetingRangeKM float64 `json:"max_targeting_range_km"` // attr 76 + Long Range Targeting (+5%/lvl) + SeBo/SigAmp
+	MaxLockedTargets    int     `json:"max_locked_targets"`     // min(ship attr 192 + flat mods, pilot Target Management cap)
+	ScanResolutionMM    float64 `json:"scan_resolution_mm"`     // attr 564 + Signature Analysis (+5%/lvl) + SeBo + Exotic weather
+	SensorStrength      float64 `json:"sensor_strength"`        // attr 208..211 + ECCM/SeBo stacking penalized
+	SensorType          string  `json:"sensor_type"`            // RADAR | LADAR | Magnetometric | Gravimetric
+}
+
 // ReadinessFinding represents one beginner-friendly diagnostic warning or pass check.
 type ReadinessFinding struct {
 	Severity string `json:"severity"` // critical | warn | ok
@@ -227,6 +236,7 @@ type FitSimulationResult struct {
 	Capacitor            CapacitorStats     `json:"capacitor"`
 	Offense           OffenseStats       `json:"offense"`
 	Navigation        NavigationStats    `json:"navigation"`
+	Targeting         TargetingStats     `json:"targeting"`
 	TargetFaction     PvEFactionPreset   `json:"target_faction"`
 	ReadinessGrade    string             `json:"readiness_grade"` // S | A | B | C | RISK
 	Findings          []ReadinessFinding `json:"findings"`
@@ -408,6 +418,10 @@ func ComputeFitSimulationWithSkills(
 		missileRofMods   []float64
 		missileRangeMods []float64 // Missile Guidance Computer / Enhancer (range)
 		droneDmgMods     []float64 // Drone Damage Amplifier (drones only)
+		targetRangeMods  []float64 // Sensor Booster / Signal Amplifier / Ionic Field Projector (attr 237)
+		scanResMods      []float64 // Sensor Booster / Signal Amplifier / Targeting System Subcontroller (attr 566)
+		sensorStrMods    []float64 // Sensor Booster ECCM / Sensor Backup Array (attr 240..243)
+		lockedTargetFlat int       // Signal Amplifier / Auto Targeting System (attr 235)
 		speedMods        []float64
 		inertiaMods      []float64
 		shieldFlatHP     float64 // Shield Extenders
@@ -574,6 +588,59 @@ func ComputeFitSimulationWithSkills(
 			}
 			if wr > pilotWebRangeKM {
 				pilotWebRangeKM = wr
+			}
+		}
+
+		// Sensor Booster / Signal Amplifier / Sensor Backup Array / Targeting Rigs
+		isSeBo := strings.Contains(lowerName, "sensor booster")
+		isPassiveTargetMod := strings.Contains(lowerName, "signal amplifier") ||
+			strings.Contains(lowerName, "sensor backup array") ||
+			strings.Contains(lowerName, "ionic field projector") ||
+			strings.Contains(lowerName, "targeting system subcontroller") ||
+			strings.Contains(lowerName, "auto targeting system")
+		if (isSeBo && (mod.State == ModuleActive || mod.State == ModuleOverheated)) || isPassiveTargetMod {
+			trB := ma[237] / 100.0
+			srB := ma[566] / 100.0
+			ssB := math.Max(math.Max(ma[240], ma[241]), math.Max(ma[242], ma[243])) / 100.0
+			if isSeBo && trB <= 0 && srB <= 0 && ssB <= 0 {
+				trB, srB, ssB = 0.25, 0.25, 0.40
+				if spec.TechLevel >= 2 {
+					trB, srB, ssB = 0.30, 0.30, 0.48
+				}
+			}
+			if isSeBo {
+				trB *= heatMult
+				srB *= heatMult
+				ssB *= heatMult
+				if loadedCharge != nil {
+					cn := strings.ToLower(loadedCharge.Name)
+					switch {
+					case strings.Contains(cn, "targeting range script"):
+						trB *= 2.0
+						srB = 0
+						ssB = 0
+					case strings.Contains(cn, "scan resolution script"):
+						srB *= 2.0
+						trB = 0
+						ssB = 0
+					case strings.Contains(cn, "eccm script"):
+						ssB *= 2.0
+						trB = 0
+						srB = 0
+					}
+				}
+			}
+			if trB > 0 {
+				targetRangeMods = append(targetRangeMods, trB)
+			}
+			if srB > 0 {
+				scanResMods = append(scanResMods, srB)
+			}
+			if ssB > 0 {
+				sensorStrMods = append(sensorStrMods, ssB)
+			}
+			if ma[235] > 0 {
+				lockedTargetFlat += int(math.Round(ma[235]))
 			}
 		}
 
@@ -1205,6 +1272,65 @@ func ComputeFitSimulationWithSkills(
 	// Official EVE Drone Control Range: 20 km base + 5 km/lvl Drone Avionics + Drone Link Augmentors
 	droneRangeKM := 20.0 + 5.0*skillLevel + droneRangeBonusKM
 
+	// Official CCP Targeting & Sensors Calculation
+	// Max Targeting Range: base attr 76 (m -> km) x Long Range Targeting (+5%/lvl) x stacking-penalized mods (capped at 300 km)
+	baseTargetRangeKM := attrs[76] / 1000.0
+	if baseTargetRangeKM <= 0 {
+		baseTargetRangeKM = 45.0
+	}
+	maxTargetRangeKM := baseTargetRangeKM * (1.0 + 0.05*skillLevel) * applyStackedMultipliers(targetRangeMods)
+	if maxTargetRangeKM > 300.0 {
+		maxTargetRangeKM = 300.0
+	}
+
+	// Max Locked Targets: min(ship attr 192 + flat mods, pilot Target Management cap)
+	shipMaxLocked := int(math.Round(attrs[192]))
+	if shipMaxLocked <= 0 {
+		shipMaxLocked = 6
+	}
+	shipMaxLocked += lockedTargetFlat
+	pilotMaxLocked := 2 + int(math.Floor(skillLevel))
+	if skillLevel >= 5.0 {
+		pilotMaxLocked = 10 // Target Management V + Advanced Target Management III+
+	}
+	maxLockedTargets := shipMaxLocked
+	if pilotMaxLocked < maxLockedTargets {
+		maxLockedTargets = pilotMaxLocked
+	}
+	if maxLockedTargets < 1 {
+		maxLockedTargets = 1
+	}
+
+	// Scan Resolution: base attr 564 (mm) x Signature Analysis (+5%/lvl) x stacking-penalized mods x Exotic weather (+50%)
+	baseScanResMM := attrs[564]
+	if baseScanResMM <= 0 {
+		baseScanResMM = 300.0
+	}
+	scanResMM := baseScanResMM * (1.0 + 0.05*skillLevel) * applyStackedMultipliers(scanResMods)
+	if strings.EqualFold(strings.TrimSpace(fit.AbyssalWeather), "exotic") {
+		scanResMM *= 1.50
+	}
+
+	// Racial Sensor Strength (attrs 208 RADAR, 209 LADAR, 210 Magnetometric, 211 Gravimetric)
+	sensorType := "RADAR"
+	baseSensorStr := attrs[208]
+	if attrs[209] > baseSensorStr {
+		baseSensorStr = attrs[209]
+		sensorType = "LADAR"
+	}
+	if attrs[210] > baseSensorStr {
+		baseSensorStr = attrs[210]
+		sensorType = "Magnetometric"
+	}
+	if attrs[211] > baseSensorStr {
+		baseSensorStr = attrs[211]
+		sensorType = "Gravimetric"
+	}
+	if baseSensorStr <= 0 {
+		baseSensorStr = 14.0
+	}
+	sensorStrength := baseSensorStr * applyStackedMultipliers(sensorStrMods)
+
 	// Applied DPS vs Distance curve (0..80 km in 5 km steps)
 	rangeCurve := buildRangeCurve(turretDPS, missileDPS, droneDPS, bestOptimalKM, bestFalloffKM, missileRangeKM, droneRangeKM)
 
@@ -1280,6 +1406,13 @@ func ComputeFitSimulationWithSkills(
 			DroneBandwidthUsed: droneBWUsed,
 			DroneBayM3:         droneBay,
 			DroneBayUsedM3:     math.Round(droneBayUsed*10) / 10,
+		},
+		Targeting: TargetingStats{
+			MaxTargetingRangeKM: math.Round(maxTargetRangeKM*10) / 10,
+			MaxLockedTargets:    maxLockedTargets,
+			ScanResolutionMM:    math.Round(scanResMM),
+			SensorStrength:      math.Round(sensorStrength*10) / 10,
+			SensorType:          sensorType,
 		},
 		TargetFaction:   faction,
 		ReadinessGrade:  grade,

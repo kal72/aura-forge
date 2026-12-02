@@ -1237,6 +1237,27 @@ templ TacticalPage(data *service.TacticalViewData) {
 								</div>
 							</div>
 						</div>
+						<!-- Compact Capacitor GJ/s + Weapon Range & Tracking Telemetry Strip -->
+						<div x-show="sim" class="mt-2.5 pt-2 border-t border-slate-700/50 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-slate-300">
+							<div class="flex items-center gap-1.5">
+								<span class="text-slate-400">Cap:</span>
+								<span class="font-bold text-white" x-text="sim ? (formatNum(sim.capacitor.capacity_gj) + ' GJ') : '—'"></span>
+								<span class="text-emerald-300" x-text="sim ? ('+' + sim.capacitor.peak_recharge_gjs.toFixed(1)) : ''"></span>
+								<span class="text-slate-500">/</span>
+								<span class="text-amber-300" x-text="sim ? ('-' + sim.capacitor.active_drain_gjs.toFixed(1) + ' GJ/s') : ''"></span>
+							</div>
+							<div class="flex flex-wrap items-center gap-1.5">
+								<template x-if="sim && sim.offense.turret_dps > 0">
+									<span class="rounded bg-slate-900/80 px-1.5 py-0.5 text-sky-200" x-text="'Opt ' + sim.offense.optimal_range_km + '+' + sim.offense.falloff_range_km + 'km • Trk ' + sim.offense.turret_tracking"></span>
+								</template>
+								<template x-if="sim && sim.offense.missile_dps > 0">
+									<span class="rounded bg-slate-900/80 px-1.5 py-0.5 text-amber-200" x-text="'Missile ' + sim.offense.missile_range_km + 'km'"></span>
+								</template>
+								<template x-if="sim && sim.offense.drone_dps > 0">
+									<span class="rounded bg-slate-900/80 px-1.5 py-0.5 text-emerald-200" x-text="'Drone ' + sim.offense.drone_range_km + 'km'"></span>
+								</template>
+							</div>
+						</div>
 					</div>
 
 					<!-- 2. DEFENSE EHP & 3x4 RESISTANCE HEATMAP -->
@@ -1255,7 +1276,7 @@ templ TacticalPage(data *service.TacticalViewData) {
 							</div>
 						</div>
 
-						<!-- 3x4 Resistance Visual Heatmap Matrix -->
+						<!-- 3x4 Resistance Visual Heatmap Matrix (with Per-Layer Raw HP) -->
 						<div class="tac-resist-grid text-center text-[10px] font-mono mt-2">
 							<div></div>
 							<div class="font-bold text-cyan-300">EM</div>
@@ -1264,7 +1285,10 @@ templ TacticalPage(data *service.TacticalViewData) {
 							<div class="font-bold text-amber-300">EXP</div>
 
 							<!-- Shield Row -->
-							<div class="flex items-center text-left text-[10px] font-bold text-sky-300">Shield</div>
+							<div class="flex flex-col justify-center text-left leading-tight">
+								<span class="text-[10px] font-bold text-sky-300">Shield</span>
+								<span class="text-[8.5px] text-slate-400" x-text="sim ? (formatNum(sim.shield.raw_hp) + ' HP') : ''"></span>
+							</div>
 							<template x-for="rk in ['em','thermal','kinetic','explosive']" :key="'sh-' + rk">
 								<div
 									:class="(sim && sim.shield.resists[rk] < 25 && sim.target_faction.incoming_damage[rk] >= 0.25) ? 'border-rose-400 bg-rose-500/35 text-white animate-pulse' : 'border-sky-400/25 bg-sky-500/15 text-sky-100'"
@@ -1274,7 +1298,10 @@ templ TacticalPage(data *service.TacticalViewData) {
 							</template>
 
 							<!-- Armor Row -->
-							<div class="flex items-center text-left text-[10px] font-bold text-amber-300">Armor</div>
+							<div class="flex flex-col justify-center text-left leading-tight">
+								<span class="text-[10px] font-bold text-amber-300">Armor</span>
+								<span class="text-[8.5px] text-slate-400" x-text="sim ? (formatNum(sim.armor.raw_hp) + ' HP') : ''"></span>
+							</div>
 							<template x-for="rk in ['em','thermal','kinetic','explosive']" :key="'ar-' + rk">
 								<div
 									:class="(sim && sim.armor.resists[rk] < 25 && sim.target_faction.incoming_damage[rk] >= 0.25) ? 'border-rose-400 bg-rose-500/35 text-white animate-pulse' : 'border-amber-400/25 bg-amber-500/15 text-amber-100'"
@@ -1284,9 +1311,23 @@ templ TacticalPage(data *service.TacticalViewData) {
 							</template>
 
 							<!-- Structure Row -->
-							<div class="flex items-center text-left text-[10px] font-bold text-slate-300">Hull</div>
+							<div class="flex flex-col justify-center text-left leading-tight">
+								<span class="text-[10px] font-bold text-slate-300">Hull</span>
+								<span class="text-[8.5px] text-slate-400" x-text="sim ? (formatNum(sim.structure.raw_hp) + ' HP') : ''"></span>
+							</div>
 							<template x-for="rk in ['em','thermal','kinetic','explosive']" :key="'st-' + rk">
 								<div class="rounded-md border border-slate-600/40 bg-slate-800/60 py-1 text-slate-200" x-text="sim ? (Math.round(sim.structure.resists[rk]) + '%') : '33%'"></div>
+							</template>
+						</div>
+
+						<!-- Per-Layer Repair Rate Strip -->
+						<div x-show="sim" class="mt-2.5 pt-2 border-t border-slate-700/50 flex flex-wrap items-center gap-2 text-[9.5px] font-mono text-slate-300">
+							<span class="text-sky-300/90" x-text="sim ? ('Passive Shield +' + sim.passive_shield_peak_hps.toFixed(1) + ' HP/s') : ''"></span>
+							<template x-if="sim && sim.active_shield_rep_hps > 0">
+								<span class="text-cyan-300 font-semibold" x-text="'• Shield Boost +' + sim.active_shield_rep_hps.toFixed(1) + ' HP/s'"></span>
+							</template>
+							<template x-if="sim && sim.active_armor_rep_hps > 0">
+								<span class="text-amber-300 font-semibold" x-text="'• Armor Rep +' + sim.active_armor_rep_hps.toFixed(1) + ' HP/s'"></span>
 							</template>
 						</div>
 					</div>
@@ -1322,6 +1363,40 @@ templ TacticalPage(data *service.TacticalViewData) {
 							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
 								<div class="text-[9.5px] text-slate-400 uppercase">Signature / Cargo</div>
 								<div class="font-bold text-white" x-text="sim ? (sim.navigation.signature_radius_m + 'm • ' + formatNum(sim.navigation.cargo_capacity_m3) + ' m³') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Ship Mass</div>
+								<div class="font-bold text-white" x-text="sim ? (formatNum(sim.navigation.mass_kg / 1000, 0) + ' t') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Inertia Modifier</div>
+								<div class="font-bold text-white" x-text="sim ? (sim.navigation.inertia_modifier.toFixed(3) + '×') : '—'"></div>
+							</div>
+						</div>
+					</div>
+
+					<!-- 3.5 TARGETING & SENSORS (Official EVE Fitting Window Section) -->
+					<div class="tactical-panel rounded-2xl p-3.5">
+						<div class="flex items-center justify-between mb-2">
+							<div class="text-[10.5px] font-mono font-bold uppercase tracking-wider text-violet-300">Targeting &amp; Sensors</div>
+							<span x-show="sim && sim.targeting" class="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-[9.5px] font-mono font-bold text-violet-200 uppercase" x-text="sim && sim.targeting ? sim.targeting.sensor_type : ''"></span>
+						</div>
+						<div class="grid grid-cols-2 gap-2 text-xs font-mono">
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Max Target Range</div>
+								<div class="font-bold text-white" x-text="sim && sim.targeting ? (sim.targeting.max_targeting_range_km.toFixed(1) + ' km') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Max Locked Targets</div>
+								<div class="font-bold text-white" x-text="sim && sim.targeting ? (sim.targeting.max_locked_targets + ' targets') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Scan Resolution</div>
+								<div class="font-bold text-white" x-text="sim && sim.targeting ? (formatNum(sim.targeting.scan_resolution_mm) + ' mm') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Sensor Strength</div>
+								<div class="font-bold text-white" x-text="sim && sim.targeting ? (sim.targeting.sensor_strength.toFixed(1) + ' pts') : '—'"></div>
 							</div>
 						</div>
 					</div>
