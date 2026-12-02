@@ -510,7 +510,7 @@ func SimulateWaveRoom(sim *FitSimulationResult, req WaveSimRequest) *WaveSimulat
 				if currentTarget.spec.Class == "Frigate" && tDist > 12 {
 					tDist = 10 // Tackler frigates close to web/scram range
 				}
-				applied := computeAppliedDPSAtRange(sim.Offense, tDist, currentTarget.spec.SpeedMS, currentTarget.spec.SigRadiusM)
+				applied := computeAppliedDPSAtRange(sim.Offense, sim.Targeting.MaxTargetingRangeKM, tDist, currentTarget.spec.SpeedMS, currentTarget.spec.SigRadiusM, false)
 				currentTarget.hp -= applied
 				if currentTarget.hp <= 0 {
 					currentTarget.alive = false
@@ -707,10 +707,20 @@ func SimulateHighSecGank(sim *FitSimulationResult, req GankSimRequest) *GankSurv
 		}
 
 		if alphaOnly {
-			totalRawDmg = float64(n) * alphaPer
-			applyBurst(totalRawDmg)
-			if hHP <= 0 {
-				ttd = 1
+			// 1400mm Artillery Tornado fires at t=0s and can land a 2nd volley if CONCORD takes >= 16s (0.5–0.6 Sec)
+			volleys := 1 + concordSec/16
+			volleyDmg := float64(n) * alphaPer
+			totalRawDmg = volleyDmg * float64(volleys)
+			for v := 0; v < volleys; v++ {
+				applyBurst(volleyDmg)
+				if hHP <= 0 {
+					if v == 0 {
+						ttd = 1
+					} else {
+						ttd = 16
+					}
+					break
+				}
 			}
 		} else {
 			perSec := float64(n) * dpsPerShip

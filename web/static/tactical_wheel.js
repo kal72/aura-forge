@@ -1319,9 +1319,13 @@
 			},
 
 			radarAppliedDPS() {
-				if (!this.sim || !this.sim.offense) return { dps: 0, hitPct: 0, ttk: '—' };
+				if (!this.sim || !this.sim.offense) return { dps: 0, hitPct: 0, ttk: '—', outOfLock: false };
 				const off = this.sim.offense;
 				const d = this.radarTargetDistKM;
+				const maxLock = (this.sim.targeting && this.sim.targeting.max_targeting_range_km) || 0;
+				if (maxLock > 0 && d > maxLock) {
+					return { dps: 0, hitPct: 0, ttk: 'LOCK!', outOfLock: true };
+				}
 				const sig = Math.max(this.radarTargetSigM || 125, 15);
 				let effSpeed = Math.max(this.radarTargetSpeedMS || 0, 0);
 
@@ -1594,6 +1598,9 @@
 					}
 					this.duelResult = data;
 					this.duelScrubIdx = Math.max(0, (data.points || []).length - 1);
+					if (!this.liveRunning && this.liveElapsedSec === 0) {
+						this.resetLiveArena();
+					}
 				} catch (_) {
 					this.duelError = 'Network error running duel simulation';
 				} finally {
@@ -1953,16 +1960,18 @@
 				}
 				const heatDmgMult = this.liveBurnedOut ? 0 : (this.liveOverheat ? 1.15 : 1.0);
 
-				// 1. Pilot Applied DPS using true live angular velocity
+				// 1. Pilot Applied DPS using true live angular velocity + Max Targeting Range cutoff
 				let pilotTurret = 0, pilotMissile = 0, pilotDrone = 0;
 				let hitQualityLabel = 'HITS';
-				if ((off.turret_dps || 0) > 0 && heatDmgMult > 0) {
+				const maxLockKM = (s.targeting && s.targeting.max_targeting_range_km) || 0;
+				const outOfLock = maxLockKM > 0 && distKM > maxLockKM;
+				if (!outOfLock && (off.turret_dps || 0) > 0 && heatDmgMult > 0) {
 					const opt = Math.max(off.optimal_range_km || 1, 1);
 					const fall = Math.max(off.falloff_range_km || 0.5, 0.5);
 					const hitP = this.ccpTurretHitChance(distKM, opt, fall, off.turret_tracking, angularRadS, e.sigM);
 					const roll = Math.random();
 					if (roll < 0.01 && hitP > 0.01) {
-						pilotTurret = off.turret_dps * 2.4 * heatDmgMult;
+						pilotTurret = off.turret_dps * 3.0 * heatDmgMult;
 						hitQualityLabel = 'WRECKS';
 					} else if (roll < hitP) {
 						pilotTurret = off.turret_dps * (roll + 0.49) * heatDmgMult;
@@ -1972,14 +1981,14 @@
 						hitQualityLabel = 'MISS';
 					}
 				}
-				if ((off.missile_dps || 0) > 0 && heatDmgMult > 0) {
+				if (!outOfLock && (off.missile_dps || 0) > 0 && heatDmgMult > 0) {
 					const mRange = off.missile_range_km || Math.max(off.optimal_range_km || 28, 28);
 					if (distKM <= mRange) {
 						const eSpd = Math.hypot(e.vx, e.vy);
 						pilotMissile = off.missile_dps * this.ccpMissileApplication(e.sigM, eSpd, off.missile_exp_radius_m, off.missile_exp_vel_ms, off.missile_drf) * heatDmgMult;
 					}
 				}
-				if ((off.drone_dps || 0) > 0) {
+				if (!outOfLock && (off.drone_dps || 0) > 0) {
 					const dRange = off.drone_range_km || 45;
 					if (distKM <= dRange) {
 						const eSpd = Math.hypot(e.vx, e.vy);
@@ -1991,7 +2000,9 @@
 				st.pilotAppliedDPS = Math.round(pilotTotal * 10) / 10;
 
 				// Visual FX for pilot fire
-				if (pilotTurret > 0 || pilotMissile > 0 || pilotDrone > 0) {
+				if (outOfLock) {
+					this.liveFloaters.push({ target: 'enemy', text: 'OUT OF LOCK', color: '#f59e0b', life: 0.9, dy: 0 });
+				} else if (pilotTurret > 0 || pilotMissile > 0 || pilotDrone > 0) {
 					this.liveBeams.push({
 						from: 'pilot',
 						color: pilotMissile > pilotTurret ? '#fbbf24' : '#38bdf8',
@@ -2019,12 +2030,16 @@
 					this.liveFloaters.push({ target: 'pilot', text: '-' + Math.round(enemyApplied), color: '#fb7185', life: 1.0, dy: 0 });
 				}
 
-				// 3. Capacitor tick (scaled by live toggles)
+				// 3. Capacitor tick using exact Prop & Rep GJ/s drain from combat_sim.go
 				const capFrac = Math.max(0.01, Math.min(1.0, p.cap / p.maxCap));
 				const capRegen = 4.0 * (cap.peak_recharge_gjs || 15) * Math.sqrt(capFrac) * (1 - Math.sqrt(capFrac));
 				let liveDrain = (cap.active_drain_gjs || 0);
-				if (!this.livePropOn) liveDrain *= 0.72;
-				if (!this.liveRepOn) liveDrain *= 0.65;
+				if (!this.livePropOn || scrammed) {
+					liveDrain = Math.max(0, liveDrain - (cap.prop_drain_gjs || 0));
+				}
+				if (!this.liveRepOn) {
+					liveDrain = Math.max(0, liveDrain - (cap.rep_drain_gjs || 0));
+				}
 				if (this.duelEnemyNeut && distKM <= 24) {
 					liveDrain += (e.neutGJs > 0 ? e.neutGJs : 16);
 				}

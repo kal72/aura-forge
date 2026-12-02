@@ -145,6 +145,8 @@ type CapacitorStats struct {
 	RechargeSeconds float64 `json:"recharge_seconds"`
 	PeakRechargeGJs float64 `json:"peak_recharge_gjs"`
 	ActiveDrainGJs  float64 `json:"active_drain_gjs"`
+	PropDrainGJs    float64 `json:"prop_drain_gjs"` // Exact GJ/s drained by active propulsion (MWD/AB)
+	RepDrainGJs     float64 `json:"rep_drain_gjs"`  // Exact GJ/s drained by active Shield Booster / Armor Repairer
 	DeltaGJs        float64 `json:"delta_gjs"`
 	Stable          bool    `json:"stable"`
 	StablePercent   float64 `json:"stable_percent"`
@@ -439,6 +441,8 @@ func ComputeFitSimulationWithSkills(
 		cpuUsed, pgUsed, calibUsed   float64
 		turretsUsed, launchersUsed   int
 		activeCapDrain               float64
+		propCapDrain                 float64
+		repCapDrain                  float64
 		capInjectionGJs              float64
 		shieldBoostHPs               float64
 		armorRepHPs                  float64
@@ -525,7 +529,13 @@ func ComputeFitSimulationWithSkills(
 				if loadedCharge != nil && loadedCharge.Attributes[604] > 0 {
 					capNeedMult = loadedCharge.Attributes[604]
 				}
-				activeCapDrain += (ma[6] * capNeedMult) / cycleSec
+				modDrain := (ma[6] * capNeedMult) / cycleSec
+				activeCapDrain += modDrain
+				if strings.Contains(lowerName, "microwarpdrive") || strings.Contains(lowerName, "afterburner") {
+					propCapDrain += modDrain
+				} else if ma[68] > 0 || ma[84] > 0 {
+					repCapDrain += modDrain
+				}
 			}
 		}
 
@@ -1225,6 +1235,8 @@ func ComputeFitSimulationWithSkills(
 	}
 	netCapDrain := math.Max(0, activeCapDrain-capInjectionGJs)
 	capStats := computeCapacitorStats(capCapacity, capRechargeSec, peakRecharge, netCapDrain)
+	capStats.PropDrainGJs = math.Round(propCapDrain*100) / 100
+	capStats.RepDrainGJs = math.Round(repCapDrain*100) / 100
 
 	// Align Time = -ln(0.25) * Inertia * (Mass / 1,000,000)
 	alignSec := -math.Log(0.25) * inertia * (mass / 1_000_000.0)

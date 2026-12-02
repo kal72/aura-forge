@@ -279,8 +279,8 @@ func SimulateDuelTimelineWithEnemy(sim *FitSimulationResult, enemySim *FitSimula
 	pilotMaxCap := math.Max(sim.Capacitor.CapacityGJ, 100)
 	pilotCap := pilotMaxCap
 
-	// Pilot applied DPS against opponent (uses pilot's own fitted Webifier, NOT req.EnemyWeb)
-	pilotApplied := computeAppliedDPSAtRange(sim.Offense, distKM, op.SpeedMS, op.SigRadiusM)
+	// Pilot applied DPS against opponent (respects Max Targeting Range + pilot's own fitted Webifier)
+	pilotApplied := computeAppliedDPSAtRange(sim.Offense, sim.Targeting.MaxTargetingRangeKM, distKM, op.SpeedMS, op.SigRadiusM, false)
 
 	// Pilot effective velocity & signature under Enemy Scram (MWD shutdown) and Enemy Web
 	pilotSpeed := sim.Navigation.MaxVelocityMS
@@ -303,8 +303,8 @@ func SimulateDuelTimelineWithEnemy(sim *FitSimulationResult, enemySim *FitSimula
 	// Enemy applied DPS against pilot
 	var enemyBaseApplied float64
 	if isFitVsFit {
-		// Symmetric CCP application: enemy uses its own turrets, missiles, drones, and fitted webifier
-		enemyBaseApplied = computeAppliedDPSAtRange(enemySim.Offense, distKM, pilotSpeed, pilotSig)
+		// Symmetric CCP application: skip enemy fitted web if req.EnemyWeb already applied -60% speed (avoid double-web)
+		enemyBaseApplied = computeAppliedDPSAtRange(enemySim.Offense, enemySim.Targeting.MaxTargetingRangeKM, distKM, pilotSpeed, pilotSig, req.EnemyWeb)
 	} else {
 		pilotAngular := pilotSpeed / math.Max(distKM*1000.0, 1000.0)
 		enemyHitChance := ccpTurretHitChance(distKM, op.OptimalKM, op.FalloffKM, op.TrackingScore, pilotAngular, pilotSig)
@@ -678,10 +678,15 @@ func ComputeTacticalSweep(pilotSim, enemySim *FitSimulationResult, baseReq DuelS
 	}
 }
 
-func computeAppliedDPSAtRange(off OffenseStats, distKM, targetSpeedMS, targetSigM float64) float64 {
-	// Apply pilot's own fitted Stasis Webifier if enemy is within web optimal range
+func computeAppliedDPSAtRange(off OffenseStats, maxTargetRangeKM, distKM, targetSpeedMS, targetSigM float64, skipWeb bool) float64 {
+	// Official EVE Lock Range cutoff: cannot lock or fire weapons/drones beyond Max Targeting Range
+	if maxTargetRangeKM > 0 && distKM > maxTargetRangeKM {
+		return 0
+	}
+
+	// Apply fitted Stasis Webifier if target is within web optimal range (unless already applied via checkbox)
 	effTargetSpeed := targetSpeedMS
-	if off.HasPilotWeb && off.PilotWebFactor > 0 {
+	if !skipWeb && off.HasPilotWeb && off.PilotWebFactor > 0 {
 		webRange := off.PilotWebRangeKM
 		if webRange <= 0 {
 			webRange = 10.0

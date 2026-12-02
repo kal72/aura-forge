@@ -353,4 +353,18 @@ func TestWaveRoomAndHighSecConcordGank(t *testing.T) {
 	if safeRes.MaxGankersSurvived <= deadRes.MaxGankersSurvived {
 		t.Errorf("expected higher max gankers survived in 1.0 Sec (%d) than 0.5 Sec (%d)", safeRes.MaxGankersSurvived, deadRes.MaxGankersSurvived)
 	}
+
+	// 3. Tornado fires 1 volley in 0.8 Sec (9s CONCORD) vs 2 volleys in 0.5 Sec (21s CONCORD)
+	t08 := SimulateHighSecGank(cruiserSim, GankSimRequest{SecurityStatus: 0.8, GankerType: "tornado", GankerCount: 1})
+	t05 := SimulateHighSecGank(cruiserSim, GankSimRequest{SecurityStatus: 0.5, GankerType: "tornado", GankerCount: 1})
+	if t08.TotalIncomingBurst != 10500 || t05.TotalIncomingBurst != 21000 {
+		t.Errorf("expected Tornado 1 volley (10500) in 0.8 Sec and 2 volleys (21000) in 0.5 Sec, got %.0f and %.0f", t08.TotalIncomingBurst, t05.TotalIncomingBurst)
+	}
+
+	// 4. Max Targeting Range lock cutoff: Applied DPS must be 0 beyond MaxTargetingRangeKM
+	inLock := computeAppliedDPSAtRange(OffenseStats{MissileDPS: 400, MissileRangeKM: 67}, 50, 45, 200, 125, false)
+	outLock := computeAppliedDPSAtRange(OffenseStats{MissileDPS: 400, MissileRangeKM: 67}, 50, 55, 200, 125, false)
+	if inLock <= 0 || outLock != 0 {
+		t.Errorf("expected positive DPS inside 50km lock range (%.1f) and 0 outside lock range (%.1f)", inLock, outLock)
+	}
 }
