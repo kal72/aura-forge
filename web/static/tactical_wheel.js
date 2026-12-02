@@ -123,8 +123,13 @@
 			duelOpponents: duelOpponents,
 			savedFittings: initialSaved,
 
-			// Phase 3: 1v1 Duel Timeline state
+			// Phase 3: 1v1 & Fit-vs-Fit Duel Timeline + Auto Tactical Advisor state
+			duelOpponentMode: 'preset', // 'preset' | 'saved' | 'eft'
 			duelOpponentKey: 'l3_boss',
+			duelOpponentSavedID: '',
+			duelOpponentFit: null,
+			duelOpponentEFT: '',
+			duelError: '',
 			duelRangeKM: 18,
 			duelEnemyWeb: false,
 			duelEnemyScram: false,
@@ -1494,28 +1499,55 @@
 			// =================================================================
 			// Phase 3: 1v1 Duel & Boss Combat Timeline Simulator + SVG Chart
 			// =================================================================
+			selectDuelSavedFit(sf) {
+				if (!sf || !sf.fit) return;
+				this.duelOpponentMode = 'saved';
+				this.duelOpponentSavedID = 'saved-' + sf.id;
+				this.duelOpponentFit = JSON.parse(JSON.stringify(sf.fit));
+				this.runDuelSim();
+			},
+
+			selectDuelDoctrineFit(pr) {
+				if (!pr || !pr.fit) return;
+				this.duelOpponentMode = 'saved';
+				this.duelOpponentSavedID = 'doc-' + pr.key;
+				this.duelOpponentFit = JSON.parse(JSON.stringify(pr.fit));
+				this.runDuelSim();
+			},
+
 			async runDuelSim() {
 				this.duelRunning = true;
 				this.duelStale = false;
+				this.duelError = '';
 				try {
+					const payload = {
+						fit: this.fit,
+						opponent_key: this.duelOpponentKey,
+						range_km: Number(this.duelRangeKM) || 18,
+						enemy_web: this.duelEnemyWeb,
+						enemy_scram: this.duelEnemyScram,
+						enemy_neut: this.duelEnemyNeut,
+						include_sweep: true,
+					};
+					if (this.duelOpponentMode === 'saved' && this.duelOpponentFit) {
+						payload.opponent_fit = this.duelOpponentFit;
+					} else if (this.duelOpponentMode === 'eft' && this.duelOpponentEFT.trim()) {
+						payload.opponent_eft = this.duelOpponentEFT.trim();
+					}
 					const res = await fetch('/tactical/api/duel', {
 						method: 'POST',
 						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({
-							fit: this.fit,
-							opponent_key: this.duelOpponentKey,
-							range_km: Number(this.duelRangeKM) || 18,
-							enemy_web: this.duelEnemyWeb,
-							enemy_scram: this.duelEnemyScram,
-							enemy_neut: this.duelEnemyNeut,
-						}),
+						body: JSON.stringify(payload),
 					});
 					const data = await res.json();
-					if (res.ok) {
-						this.duelResult = data;
-						this.duelScrubIdx = Math.max(0, (data.points || []).length - 1);
+					if (!res.ok) {
+						this.duelError = data.error || 'Duel simulation failed';
+						return;
 					}
+					this.duelResult = data;
+					this.duelScrubIdx = Math.max(0, (data.points || []).length - 1);
 				} catch (_) {
+					this.duelError = 'Network error running duel simulation';
 				} finally {
 					this.duelRunning = false;
 				}

@@ -258,3 +258,55 @@ func TestCCPTargetingAndSensors(t *testing.T) {
 		t.Errorf("expected Scan Resolution Script not to boost targeting range: got %.1fkm", sSeBo.Targeting.MaxTargetingRangeKM)
 	}
 }
+
+func TestFitVsFitAndAutoTacticalAdvisor(t *testing.T) {
+	kiterSim := &FitSimulationResult{
+		Fit:                  ShipFit{Name: "Long-Range Caracal", ShipName: "Caracal", ShipTypeID: 621},
+		Shield:               DefenseLayerStats{RawHP: 6000, Resists: ResistanceProfile{EM: 40, Thermal: 50, Kinetic: 50, Explosive: 50}},
+		Armor:                DefenseLayerStats{RawHP: 1200, Resists: ResistanceProfile{EM: 50, Thermal: 45, Kinetic: 25, Explosive: 10}},
+		Structure:            DefenseLayerStats{RawHP: 1400, Resists: ResistanceProfile{EM: 33, Thermal: 33, Kinetic: 33, Explosive: 33}},
+		PassiveShieldPeakHPs: 22,
+		Capacitor:            CapacitorStats{CapacityGJ: 1600, PeakRechargeGJs: 28, ActiveDrainGJs: 10, Stable: true},
+		Offense: OffenseStats{
+			MissileDPS: 360, TotalDPS: 360, MissileRangeKM: 48, MissileExpRadiusM: 40, MissileExpVelMS: 180, MissileDRF: 0.582,
+			DamageMix: DamageProfile{Kinetic: 100},
+		},
+		Navigation: NavigationStats{MaxVelocityMS: 1200, ScrammedVelocityMS: 260, HasActiveMWD: true, SignatureRadiusM: 125, ScrammedSignatureM: 125},
+	}
+	brawlerSim := &FitSimulationResult{
+		Fit:                  ShipFit{Name: "Blaster Thorax", ShipName: "Thorax", ShipTypeID: 627},
+		Shield:               DefenseLayerStats{RawHP: 1800, Resists: ResistanceProfile{EM: 0, Thermal: 20, Kinetic: 40, Explosive: 50}},
+		Armor:                DefenseLayerStats{RawHP: 5200, Resists: ResistanceProfile{EM: 50, Thermal: 50, Kinetic: 50, Explosive: 40}},
+		Structure:            DefenseLayerStats{RawHP: 2200, Resists: ResistanceProfile{EM: 33, Thermal: 33, Kinetic: 33, Explosive: 33}},
+		ActiveArmorRepHPs:    60,
+		PassiveShieldPeakHPs: 8,
+		Capacitor:            CapacitorStats{CapacityGJ: 1500, PeakRechargeGJs: 25, ActiveDrainGJs: 18, Stable: true},
+		Offense: OffenseStats{
+			TurretDPS: 620, TotalDPS: 620, OptimalRangeKM: 4, FalloffRangeKM: 4, TurretTracking: 55,
+			HasPilotWeb: true, PilotWebFactor: 0.60, PilotWebRangeKM: 10,
+			DamageMix: DamageProfile{Thermal: 50, Kinetic: 50},
+		},
+		Navigation: NavigationStats{MaxVelocityMS: 420, SignatureRadiusM: 135},
+	}
+
+	res := SimulateDuelTimelineWithEnemy(kiterSim, brawlerSim, DuelSimRequest{
+		RangeKM:      25,
+		EnemyScram:   true,
+		IncludeSweep: true,
+	})
+	if !res.IsFitVsFit {
+		t.Fatalf("expected IsFitVsFit=true")
+	}
+	if res.Verdict != "VICTORY" {
+		t.Errorf("expected kiter Caracal at 25km to beat blaster Thorax, got %s (%s)", res.Verdict, res.VerdictDetail)
+	}
+	if res.Advisor == nil || len(res.Advisor.Points) != 10 {
+		t.Fatalf("expected 10-point TacticalAdvisor sweep, got %+v", res.Advisor)
+	}
+	if res.Advisor.BestVerdict != "VICTORY" || res.Advisor.BestRangeKM < 12 {
+		t.Errorf("expected Advisor to recommend kiting range >= 12 km with VICTORY, got %.0f km (%s)", res.Advisor.BestRangeKM, res.Advisor.BestVerdict)
+	}
+	if res.Advisor.DangerZone == "None" {
+		t.Errorf("expected Advisor to detect close-range danger zone against blaster Thorax, got DangerZone=None")
+	}
+}

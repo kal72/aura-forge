@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"aura-forge/internal/domain"
@@ -17,13 +18,45 @@ import (
 
 var tacticalAISingleflight singleflight.Group
 
-// SimulateTacticalDuel runs a second-by-second 1v1 or PvE boss combat timeline simulation for a ShipFit.
+// SimulateTacticalDuel runs a second-by-second 1v1, Fit-vs-Fit, or PvE boss combat timeline simulation
+// with an automatic 2–46 km Optimal Engagement Sweet-Spot sweep.
 func (s *CopilotService) SimulateTacticalDuel(ctx context.Context, req domain.DuelSimRequest) (*domain.DuelSimulationResult, error) {
-	sim, err := s.SimulateTacticalFit(ctx, req.Fit)
-	if err != nil {
-		return nil, err
+	hasCustomEnemy := req.OpponentFit != nil || strings.TrimSpace(req.OpponentEFT) != ""
+
+	var (
+		pilotSim, enemySim *domain.FitSimulationResult
+		pilotErr, enemyErr error
+		wg                 sync.WaitGroup
+	)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		pilotSim, pilotErr = s.SimulateTacticalFit(ctx, req.Fit)
+	}()
+
+	if hasCustomEnemy {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if strings.TrimSpace(req.OpponentEFT) != "" {
+				enemySim, enemyErr = s.ImportTacticalEFT(ctx, req.OpponentEFT, req.Fit.SkillProfile, req.Fit.TargetPreset)
+			} else if req.OpponentFit != nil {
+				enemySim, enemyErr = s.SimulateTacticalFit(ctx, *req.OpponentFit)
+			}
+		}()
 	}
-	return domain.SimulateDuelTimeline(sim, req), nil
+
+	wg.Wait()
+	if pilotErr != nil {
+		return nil, pilotErr
+	}
+	if enemyErr != nil {
+		return nil, fmt.Errorf("opponent fit simulation failed: %w", enemyErr)
+	}
+
+	req.IncludeSweep = true
+	return domain.SimulateDuelTimelineWithEnemy(pilotSim, enemySim, req), nil
 }
 
 // AuditTacticalFit evaluates a ShipFit using Embedded Background AI (strict JSON schema + PostgreSQL cache + singleflight),

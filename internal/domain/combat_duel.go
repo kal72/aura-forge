@@ -79,12 +79,37 @@ func LookupDuelOpponent(key string) DuelOpponentPreset {
 
 // DuelSimRequest specifies the parameters for a second-by-second 1v1 combat timeline simulation.
 type DuelSimRequest struct {
-	Fit         ShipFit `json:"fit"`
-	OpponentKey string  `json:"opponent_key"`
-	RangeKM     float64 `json:"range_km"`
-	EnemyWeb    bool    `json:"enemy_web"`
-	EnemyScram  bool    `json:"enemy_scram"`
-	EnemyNeut   bool    `json:"enemy_neut"`
+	Fit          ShipFit  `json:"fit"`
+	OpponentKey  string   `json:"opponent_key"`
+	OpponentFit  *ShipFit `json:"opponent_fit,omitempty"` // Optional full enemy ShipFit for Fit-vs-Fit Duel
+	OpponentEFT  string   `json:"opponent_eft,omitempty"` // Optional raw EFT block to parse as enemy Fit
+	RangeKM      float64  `json:"range_km"`
+	EnemyWeb     bool     `json:"enemy_web"`
+	EnemyScram   bool     `json:"enemy_scram"`
+	EnemyNeut    bool     `json:"enemy_neut"`
+	IncludeSweep bool     `json:"include_sweep,omitempty"`
+}
+
+// RangeSweepPoint captures the 1v1 outcome at one engagement distance for the Auto Tactical Advisor.
+type RangeSweepPoint struct {
+	RangeKM         float64 `json:"range_km"`
+	Verdict         string  `json:"verdict"` // VICTORY | STALEMATE | DEFEAT
+	TimeToKillSec   int     `json:"time_to_kill_sec"`
+	TimeToDieSec    int     `json:"time_to_die_sec"`
+	PilotAppliedDPS float64 `json:"pilot_applied_dps"`
+	EnemyAppliedDPS float64 `json:"enemy_applied_dps"`
+	RemainingHPPct  float64 `json:"remaining_hp_pct"`
+}
+
+// TacticalAdvisorResult summarizes the optimal engagement sweet-spot and danger zone across 2–46 km.
+type TacticalAdvisorResult struct {
+	BestRangeKM    float64           `json:"best_range_km"`
+	BestVerdict    string            `json:"best_verdict"`
+	BestTTKSec     int               `json:"best_ttk_sec"`
+	SweetSpotLabel string            `json:"sweet_spot_label"`
+	DangerZone     string            `json:"danger_zone"`
+	Headline       string            `json:"headline"`
+	Points         []RangeSweepPoint `json:"points"`
 }
 
 // DuelTimelinePoint captures both ships' exact health & capacitor percentages at second t.
@@ -101,17 +126,62 @@ type DuelTimelinePoint struct {
 
 // DuelSimulationResult is the complete second-by-second combat outcome for visual timeline scrubbing.
 type DuelSimulationResult struct {
-	Opponent        DuelOpponentPreset  `json:"opponent"`
-	RangeKM         float64             `json:"range_km"`
-	Verdict         string              `json:"verdict"` // VICTORY | DEFEAT | STALEMATE
-	VerdictDetail   string              `json:"verdict_detail"`
-	TimeToKillSec   int                 `json:"time_to_kill_sec"` // 0 if enemy survived
-	TimeToDieSec    int                 `json:"time_to_die_sec"`  // 0 if pilot survived
-	CapBurnoutSec   int                 `json:"cap_burnout_sec"`  // 0 if cap stayed alive
-	PilotAppliedDPS float64             `json:"pilot_applied_dps"`
-	EnemyAppliedDPS float64             `json:"enemy_applied_dps"`
-	DurationSec     int                 `json:"duration_sec"`
-	Points          []DuelTimelinePoint `json:"points"`
+	Opponent        DuelOpponentPreset     `json:"opponent"`
+	IsFitVsFit      bool                   `json:"is_fit_vs_fit"`
+	RangeKM         float64                `json:"range_km"`
+	Verdict         string                 `json:"verdict"` // VICTORY | DEFEAT | STALEMATE
+	VerdictDetail   string                 `json:"verdict_detail"`
+	TimeToKillSec   int                    `json:"time_to_kill_sec"` // 0 if enemy survived
+	TimeToDieSec    int                    `json:"time_to_die_sec"`  // 0 if pilot survived
+	CapBurnoutSec   int                    `json:"cap_burnout_sec"`  // 0 if cap stayed alive
+	PilotAppliedDPS float64                `json:"pilot_applied_dps"`
+	EnemyAppliedDPS float64                `json:"enemy_applied_dps"`
+	DurationSec     int                    `json:"duration_sec"`
+	Points          []DuelTimelinePoint    `json:"points"`
+	Advisor         *TacticalAdvisorResult `json:"advisor,omitempty"`
+}
+
+// FitToDuelOpponent converts a simulated ShipFit into a DuelOpponentPreset descriptor for UI display.
+func FitToDuelOpponent(enemySim *FitSimulationResult) DuelOpponentPreset {
+	name := enemySim.Fit.Name
+	if strings.TrimSpace(name) == "" {
+		name = enemySim.Fit.ShipName
+	}
+	if strings.TrimSpace(name) == "" {
+		name = "Custom Enemy Fit"
+	}
+	dmg := DamageProfile{
+		EM:        enemySim.Offense.DamageMix.EM / 100.0,
+		Thermal:   enemySim.Offense.DamageMix.Thermal / 100.0,
+		Kinetic:   enemySim.Offense.DamageMix.Kinetic / 100.0,
+		Explosive: enemySim.Offense.DamageMix.Explosive / 100.0,
+	}
+	if dmg.EM+dmg.Thermal+dmg.Kinetic+dmg.Explosive <= 0.01 {
+		dmg = DamageProfile{EM: 0.25, Thermal: 0.25, Kinetic: 0.25, Explosive: 0.25}
+	}
+	optKM := enemySim.Offense.OptimalRangeKM
+	if optKM <= 0 && enemySim.Offense.MissileRangeKM > 0 {
+		optKM = enemySim.Offense.MissileRangeKM
+	}
+	if optKM <= 0 {
+		optKM = 15
+	}
+	return DuelOpponentPreset{
+		Key:            "custom_fit",
+		Name:           name,
+		Role:           "Fit-vs-Fit",
+		ShipTypeID:     enemySim.Fit.ShipTypeID,
+		TotalEHP:       enemySim.TotalEHP,
+		DPS:            enemySim.Offense.TotalDPS,
+		ActiveTankEHPs: enemySim.SustainedTankEHPs,
+		OptimalKM:      optKM,
+		FalloffKM:      enemySim.Offense.FalloffRangeKM,
+		TrackingScore:  enemySim.Offense.TurretTracking,
+		SpeedMS:        enemySim.Navigation.MaxVelocityMS,
+		SigRadiusM:     enemySim.Navigation.SignatureRadiusM,
+		DamageProfile:  dmg,
+		Summary:        fmt.Sprintf("Live Fit-vs-Fit simulation against %s (%.0f EHP, %.0f DPS).", name, enemySim.TotalEHP, enemySim.Offense.TotalDPS),
+	}
 }
 
 // ccpTurretHitChance computes the official CCP EVE Online turret hit probability:
@@ -185,10 +255,22 @@ func layerDamageTakenMult(layer DefenseLayerStats, incoming DamageProfile) float
 }
 
 // SimulateDuelTimeline runs a deterministic 1-second-resolution combat simulation (up to 180s)
-// using CCP turret hit-chance/tracking, missile explosion radius/velocity/DRF, MWD scram shutdown,
-// and 3-layer (Shield -> Armor -> Hull) tanking against the opponent's specific DamageProfile.
+// against a built-in opponent archetype.
 func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSimulationResult {
-	op := LookupDuelOpponent(req.OpponentKey)
+	return SimulateDuelTimelineWithEnemy(sim, nil, req)
+}
+
+// SimulateDuelTimelineWithEnemy runs a deterministic 1-second-resolution combat simulation (up to 180s).
+// When enemySim is non-nil, both ships run full symmetric CCP Turret/Missile/Drone application,
+// 3-layer Shield -> Armor -> Hull tanking, and capacitor dynamics (Fit-vs-Fit mode).
+func SimulateDuelTimelineWithEnemy(sim *FitSimulationResult, enemySim *FitSimulationResult, req DuelSimRequest) *DuelSimulationResult {
+	isFitVsFit := enemySim != nil
+	var op DuelOpponentPreset
+	if isFitVsFit {
+		op = FitToDuelOpponent(enemySim)
+	} else {
+		op = LookupDuelOpponent(req.OpponentKey)
+	}
 	distKM := req.RangeKM
 	if distKM <= 0 {
 		distKM = op.OptimalKM
@@ -196,8 +278,6 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 
 	pilotMaxCap := math.Max(sim.Capacitor.CapacityGJ, 100)
 	pilotCap := pilotMaxCap
-	enemyMaxHP := math.Max(op.TotalEHP, 1000)
-	enemyHP := enemyMaxHP
 
 	// Pilot applied DPS against opponent (uses pilot's own fitted Webifier, NOT req.EnemyWeb)
 	pilotApplied := computeAppliedDPSAtRange(sim.Offense, distKM, op.SpeedMS, op.SigRadiusM)
@@ -209,7 +289,6 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 		pilotSig = 125.0
 	}
 	if req.EnemyScram && sim.Navigation.HasActiveMWD {
-		// Warp Scrambler shuts down Microwarpdrive completely (restoring base speed and removing MWD sig bloom)
 		if sim.Navigation.ScrammedVelocityMS > 0 {
 			pilotSpeed = sim.Navigation.ScrammedVelocityMS
 		}
@@ -218,16 +297,21 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 		}
 	}
 	if req.EnemyWeb {
-		// T2 Stasis Webifier (-60% velocity)
 		pilotSpeed *= 0.40
 	}
 
-	// Enemy applied DPS against pilot using official CCP turret hit-chance & wrecking-shot multiplier
-	pilotAngular := pilotSpeed / math.Max(distKM*1000.0, 1000.0)
-	enemyHitChance := ccpTurretHitChance(distKM, op.OptimalKM, op.FalloffKM, op.TrackingScore, pilotAngular, pilotSig)
-	enemyBaseApplied := op.DPS * ccpTurretAvgDamageMult(enemyHitChance)
+	// Enemy applied DPS against pilot
+	var enemyBaseApplied float64
+	if isFitVsFit {
+		// Symmetric CCP application: enemy uses its own turrets, missiles, drones, and fitted webifier
+		enemyBaseApplied = computeAppliedDPSAtRange(enemySim.Offense, distKM, pilotSpeed, pilotSig)
+	} else {
+		pilotAngular := pilotSpeed / math.Max(distKM*1000.0, 1000.0)
+		enemyHitChance := ccpTurretHitChance(distKM, op.OptimalKM, op.FalloffKM, op.TrackingScore, pilotAngular, pilotSig)
+		enemyBaseApplied = op.DPS * ccpTurretAvgDamageMult(enemyHitChance)
+	}
 
-	// Determine whether full 3-layer raw HP stats are available (vs synthetic single-pool test fixtures)
+	// Pilot 3-layer HP state
 	use3Layer := sim.Shield.RawHP+sim.Armor.RawHP+sim.Structure.RawHP > 0
 	var (
 		maxShield, shieldHP float64
@@ -253,6 +337,44 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 		pilotLegacyHP = pilotMaxEHP
 	}
 
+	// Enemy HP state (3-layer symmetric when Fit-vs-Fit, single EHP pool for archetypes)
+	enemyUse3Layer := isFitVsFit && (enemySim.Shield.RawHP+enemySim.Armor.RawHP+enemySim.Structure.RawHP > 0)
+	var (
+		eMaxShield, eShieldHP float64
+		eMaxArmor, eArmorHP   float64
+		eMaxStruct, eStructHP float64
+		eSMult, eAMult, eHMult float64
+		enemyMaxEHP           float64
+		enemyLegacyHP         float64
+		enemyMaxCap, enemyCap float64
+	)
+	if enemyUse3Layer {
+		pilotDmg := DamageProfile{
+			EM:        sim.Offense.DamageMix.EM / 100.0,
+			Thermal:   sim.Offense.DamageMix.Thermal / 100.0,
+			Kinetic:   sim.Offense.DamageMix.Kinetic / 100.0,
+			Explosive: sim.Offense.DamageMix.Explosive / 100.0,
+		}
+		if pilotDmg.EM+pilotDmg.Thermal+pilotDmg.Kinetic+pilotDmg.Explosive <= 0.01 {
+			pilotDmg = DamageProfile{EM: 0.25, Thermal: 0.25, Kinetic: 0.25, Explosive: 0.25}
+		}
+		eMaxShield, eShieldHP = enemySim.Shield.RawHP, enemySim.Shield.RawHP
+		eMaxArmor, eArmorHP = enemySim.Armor.RawHP, enemySim.Armor.RawHP
+		eMaxStruct, eStructHP = enemySim.Structure.RawHP, enemySim.Structure.RawHP
+		eSMult = layerDamageTakenMult(enemySim.Shield, pilotDmg)
+		eAMult = layerDamageTakenMult(enemySim.Armor, pilotDmg)
+		eHMult = layerDamageTakenMult(enemySim.Structure, pilotDmg)
+		enemyMaxEHP = eMaxShield/eSMult + eMaxArmor/eAMult + eMaxStruct/eHMult
+		if enemyMaxEHP < 1000 {
+			enemyMaxEHP = 1000
+		}
+		enemyMaxCap = math.Max(enemySim.Capacitor.CapacityGJ, 100)
+		enemyCap = enemyMaxCap
+	} else {
+		enemyMaxEHP = math.Max(op.TotalEHP, 1000)
+		enemyLegacyHP = enemyMaxEHP
+	}
+
 	currentPilotEHP := func() float64 {
 		if !use3Layer {
 			return math.Max(0, pilotLegacyHP)
@@ -264,6 +386,18 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 			return pilotLegacyHP <= 0
 		}
 		return structHP <= 0
+	}
+	currentEnemyEHP := func() float64 {
+		if !enemyUse3Layer {
+			return math.Max(0, enemyLegacyHP)
+		}
+		return math.Max(0, eShieldHP/eSMult+eArmorHP/eAMult+eStructHP/eHMult)
+	}
+	isEnemyDead := func() bool {
+		if !enemyUse3Layer {
+			return enemyLegacyHP <= 0
+		}
+		return eStructHP <= 0
 	}
 
 	// Capacitor dynamics per second
@@ -284,31 +418,77 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 		points        = make([]DuelTimelinePoint, 0, 95)
 	)
 
+	apply3LayerTick := func(
+		incomingDPS float64,
+		cappedOut bool,
+		maxS, maxA float64,
+		passivePeak, activeS, activeA float64,
+		sM, aM, hM float64,
+		sHP, aHP, hHP *float64,
+	) {
+		if maxS > 0 && *sHP > 0 {
+			sf := math.Max(0.01, math.Min(1.0, *sHP/maxS))
+			passiveRegen := 4.0 * passivePeak * math.Sqrt(sf) * (1.0 - math.Sqrt(sf))
+			*sHP = math.Min(maxS, *sHP+passiveRegen)
+		}
+		if !cappedOut {
+			if activeS > 0 && maxS > 0 {
+				*sHP = math.Min(maxS, *sHP+activeS)
+			}
+			if activeA > 0 && maxA > 0 && *aHP < maxA {
+				*aHP = math.Min(maxA, *aHP+activeA)
+			}
+		}
+		remRaw := incomingDPS
+		if *sHP > 0 && remRaw > 0 {
+			dmg := remRaw * sM
+			if dmg <= *sHP {
+				*sHP -= dmg
+				remRaw = 0
+			} else {
+				remRaw -= *sHP / sM
+				*sHP = 0
+			}
+		}
+		if *aHP > 0 && remRaw > 0 {
+			dmg := remRaw * aM
+			if dmg <= *aHP {
+				*aHP -= dmg
+				remRaw = 0
+			} else {
+				remRaw -= *aHP / aM
+				*aHP = 0
+			}
+		}
+		if remRaw > 0 {
+			*hHP = math.Max(0, *hHP-remRaw*hM)
+		}
+	}
+
 	maxSec := 180
 	for t := 0; t <= maxSec; t++ {
-		// Triglavian Entropic Disintegrator ramp (+2%/sec up to 2.5x)
 		rampMult := 1.0
-		if op.Key == "abyssal_vedmak" {
+		if !isFitVsFit && op.Key == "abyssal_vedmak" {
 			rampMult = math.Min(2.5, 1.0+float64(t)*0.02)
 		}
 		enemyCurDPS := enemyBaseApplied * rampMult
 
 		pEHP := currentPilotEHP()
-		// Record every 2 seconds (plus t=0 and final tick) for crisp smooth chart curves
-		if t%2 == 0 || isPilotDead() || enemyHP <= 0 || t == maxSec {
+		eEHP := currentEnemyEHP()
+		if t%2 == 0 || isPilotDead() || isEnemyDead() || t == maxSec {
 			points = append(points, DuelTimelinePoint{
 				Second:       t,
 				PilotHP:      math.Round(pEHP),
 				PilotHPPct:   math.Round(math.Max(0, pEHP/pilotMaxEHP*100)*10) / 10,
 				PilotCapPct:  math.Round(math.Max(0, pilotCap/pilotMaxCap*100)*10) / 10,
-				EnemyHP:      math.Round(math.Max(0, enemyHP)),
-				EnemyHPPct:   math.Round(math.Max(0, enemyHP/enemyMaxHP*100)*10) / 10,
+				EnemyHP:      math.Round(eEHP),
+				EnemyHPPct:   math.Round(math.Max(0, eEHP/enemyMaxEHP*100)*10) / 10,
 				PilotApplied: math.Round(pilotApplied*10) / 10,
 				EnemyApplied: math.Round(enemyCurDPS*10) / 10,
 			})
 		}
 
-		if enemyHP <= 0 {
+		if isEnemyDead() {
 			ttkSec = t
 			break
 		}
@@ -317,60 +497,18 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 			break
 		}
 
-		// Capacitor recharge parabola: R(x) = 4 * peak * sqrt(x) * (1 - sqrt(x))
+		// Pilot capacitor tick
 		capFrac := math.Max(0.01, math.Min(1.0, pilotCap/pilotMaxCap))
 		capRegen := 4.0 * capPeak * math.Sqrt(capFrac) * (1.0 - math.Sqrt(capFrac))
 		pilotCap = math.Min(pilotMaxCap, math.Max(0, pilotCap+capRegen-capDrain))
-
 		cappedOut := pilotCap <= pilotMaxCap*0.04
 		if cappedOut && capBurnoutSec == 0 && capDrain > 0 {
 			capBurnoutSec = t
 		}
 
-		// Apply 1 second of combat exchange
+		// Pilot HP tick
 		if use3Layer {
-			// 1. Passive shield regen parabola (always active while shield > 0)
-			if maxShield > 0 && shieldHP > 0 {
-				sf := math.Max(0.01, math.Min(1.0, shieldHP/maxShield))
-				passiveRegen := 4.0 * sim.PassiveShieldPeakHPs * math.Sqrt(sf) * (1.0 - math.Sqrt(sf))
-				shieldHP = math.Min(maxShield, shieldHP+passiveRegen)
-			}
-			// 2. Active Shield Boosters & Armor Repairers (only heal their own layer, shut off when capped out)
-			if !cappedOut {
-				if sim.ActiveShieldRepHPs > 0 && maxShield > 0 {
-					shieldHP = math.Min(maxShield, shieldHP+sim.ActiveShieldRepHPs)
-				}
-				if sim.ActiveArmorRepHPs > 0 && maxArmor > 0 && armorHP < maxArmor {
-					armorHP = math.Min(maxArmor, armorHP+sim.ActiveArmorRepHPs)
-				}
-			}
-			// 3. Incoming raw DPS cascades strictly through Shield -> Armor -> Hull
-			remRawDPS := enemyCurDPS
-			if shieldHP > 0 && remRawDPS > 0 {
-				dmgToShield := remRawDPS * sMult
-				if dmgToShield <= shieldHP {
-					shieldHP -= dmgToShield
-					remRawDPS = 0
-				} else {
-					absorbedRaw := shieldHP / sMult
-					shieldHP = 0
-					remRawDPS -= absorbedRaw
-				}
-			}
-			if armorHP > 0 && remRawDPS > 0 {
-				dmgToArmor := remRawDPS * aMult
-				if dmgToArmor <= armorHP {
-					armorHP -= dmgToArmor
-					remRawDPS = 0
-				} else {
-					absorbedRaw := armorHP / aMult
-					armorHP = 0
-					remRawDPS -= absorbedRaw
-				}
-			}
-			if remRawDPS > 0 {
-				structHP = math.Max(0, structHP-remRawDPS*hMult)
-			}
+			apply3LayerTick(enemyCurDPS, cappedOut, maxShield, maxArmor, sim.PassiveShieldPeakHPs, sim.ActiveShieldRepHPs, sim.ActiveArmorRepHPs, sMult, aMult, hMult, &shieldHP, &armorHP, &structHP)
 		} else {
 			activeTank := sim.SustainedTankEHPs
 			if cappedOut {
@@ -379,19 +517,29 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 			pilotLegacyHP = math.Min(pilotMaxEHP, pilotLegacyHP+activeTank-enemyCurDPS)
 		}
 
-		enemyHP = math.Min(enemyMaxHP, enemyHP+op.ActiveTankEHPs-pilotApplied)
+		// Enemy HP tick
+		if enemyUse3Layer {
+			eCapFrac := math.Max(0.01, math.Min(1.0, enemyCap/enemyMaxCap))
+			eCapRegen := 4.0 * enemySim.Capacitor.PeakRechargeGJs * math.Sqrt(eCapFrac) * (1.0 - math.Sqrt(eCapFrac))
+			enemyCap = math.Min(enemyMaxCap, math.Max(0, enemyCap+eCapRegen-enemySim.Capacitor.ActiveDrainGJs))
+			eCappedOut := enemyCap <= enemyMaxCap*0.04
+			apply3LayerTick(pilotApplied, eCappedOut, eMaxShield, eMaxArmor, enemySim.PassiveShieldPeakHPs, enemySim.ActiveShieldRepHPs, enemySim.ActiveArmorRepHPs, eSMult, eAMult, eHMult, &eShieldHP, &eArmorHP, &eStructHP)
+		} else {
+			enemyLegacyHP = math.Min(enemyMaxEHP, enemyLegacyHP+op.ActiveTankEHPs-pilotApplied)
+		}
 	}
 
 	verdict := "STALEMATE"
 	detail := "Neither ship broke the other's tank within 180 seconds. Adjust engagement distance, ammo, or overheat."
 	finalPilotPct := math.Max(0, currentPilotEHP()/pilotMaxEHP*100)
+	finalEnemyPct := math.Max(0, currentEnemyEHP()/enemyMaxEHP*100)
 	switch {
 	case ttkSec > 0 && (ttdSec == 0 || ttkSec < ttdSec):
 		verdict = "VICTORY"
 		detail = fmt.Sprintf("Target destroyed in %ds with %.0f%% EHP remaining.", ttkSec, finalPilotPct)
 	case ttdSec > 0:
 		verdict = "DEFEAT"
-		detail = fmt.Sprintf("Your ship was destroyed at %ds (enemy left at %.0f%% HP). Increase tank or pull range.", ttdSec, math.Max(0, enemyHP/enemyMaxHP*100))
+		detail = fmt.Sprintf("Your ship was destroyed at %ds (enemy left at %.0f%% HP). Increase tank or pull range.", ttdSec, finalEnemyPct)
 	}
 
 	dur := maxSec
@@ -399,8 +547,9 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 		dur = points[len(points)-1].Second
 	}
 
-	return &DuelSimulationResult{
+	res := &DuelSimulationResult{
 		Opponent:        op,
+		IsFitVsFit:      isFitVsFit,
 		RangeKM:         distKM,
 		Verdict:         verdict,
 		VerdictDetail:   detail,
@@ -411,6 +560,121 @@ func SimulateDuelTimeline(sim *FitSimulationResult, req DuelSimRequest) *DuelSim
 		EnemyAppliedDPS: math.Round(enemyBaseApplied*10) / 10,
 		DurationSec:     dur,
 		Points:          points,
+	}
+
+	if req.IncludeSweep {
+		res.Advisor = ComputeTacticalSweep(sim, enemySim, req)
+	}
+	return res
+}
+
+// ComputeTacticalSweep evaluates 10 engagement distances (2..46 km) to identify the optimal
+// sweet-spot range band and danger zone for the Auto Tactical Advisor.
+func ComputeTacticalSweep(pilotSim, enemySim *FitSimulationResult, baseReq DuelSimRequest) *TacticalAdvisorResult {
+	ranges := []float64{2, 5, 8, 12, 16, 20, 25, 30, 38, 46}
+	pts := make([]RangeSweepPoint, 0, len(ranges))
+
+	var (
+		bestPt      RangeSweepPoint
+		hasBest     bool
+		winRanges   []float64
+		loseRanges  []float64
+	)
+
+	for _, r := range ranges {
+		subReq := baseReq
+		subReq.RangeKM = r
+		subReq.IncludeSweep = false
+		sub := SimulateDuelTimelineWithEnemy(pilotSim, enemySim, subReq)
+		remPct := 0.0
+		if len(sub.Points) > 0 {
+			remPct = sub.Points[len(sub.Points)-1].PilotHPPct
+		}
+		pt := RangeSweepPoint{
+			RangeKM:         r,
+			Verdict:         sub.Verdict,
+			TimeToKillSec:   sub.TimeToKillSec,
+			TimeToDieSec:    sub.TimeToDieSec,
+			PilotAppliedDPS: sub.PilotAppliedDPS,
+			EnemyAppliedDPS: sub.EnemyAppliedDPS,
+			RemainingHPPct:  remPct,
+		}
+		pts = append(pts, pt)
+
+		if pt.Verdict == "VICTORY" {
+			winRanges = append(winRanges, r)
+		} else if pt.Verdict == "DEFEAT" {
+			loseRanges = append(loseRanges, r)
+		}
+
+		// Rank best engagement range: VICTORY (highest remaining HP%, then fastest TTK) > STALEMATE (highest HP%) > DEFEAT (longest TTD)
+		isBetter := false
+		if !hasBest {
+			isBetter = true
+		} else {
+			rank := func(v string) int {
+				switch v {
+				case "VICTORY":
+					return 3
+				case "STALEMATE":
+					return 2
+				default:
+					return 1
+				}
+			}
+			rNew, rOld := rank(pt.Verdict), rank(bestPt.Verdict)
+			switch {
+			case rNew > rOld:
+				isBetter = true
+			case rNew == rOld && pt.Verdict == "VICTORY":
+				isBetter = pt.RemainingHPPct > bestPt.RemainingHPPct+1.0 || (math.Abs(pt.RemainingHPPct-bestPt.RemainingHPPct) <= 1.0 && pt.TimeToKillSec < bestPt.TimeToKillSec)
+			case rNew == rOld && pt.Verdict == "STALEMATE":
+				isBetter = pt.RemainingHPPct > bestPt.RemainingHPPct
+			case rNew == rOld && pt.Verdict == "DEFEAT":
+				isBetter = pt.TimeToDieSec > bestPt.TimeToDieSec
+			}
+		}
+		if isBetter {
+			bestPt = pt
+			hasBest = true
+		}
+	}
+
+	formatBand := func(vals []float64) string {
+		if len(vals) == 0 {
+			return "None"
+		}
+		if len(vals) == 1 {
+			return fmt.Sprintf("%.0f km", vals[0])
+		}
+		return fmt.Sprintf("%.0f–%.0f km", vals[0], vals[len(vals)-1])
+	}
+
+	sweetLabel := formatBand(winRanges)
+	dangerLabel := formatBand(loseRanges)
+
+	var headline string
+	switch bestPt.Verdict {
+	case "VICTORY":
+		if len(loseRanges) > 0 {
+			headline = fmt.Sprintf("Optimal orbit: %.0f km (VICTORY in %ds, %.0f%% EHP left). Stay in %s and avoid danger zone %s.", bestPt.RangeKM, bestPt.TimeToKillSec, bestPt.RemainingHPPct, sweetLabel, dangerLabel)
+		} else {
+			headline = fmt.Sprintf("Dominant matchup across all ranges! Best performance at %.0f km (VICTORY in %ds, %.0f%% EHP left).", bestPt.RangeKM, bestPt.TimeToKillSec, bestPt.RemainingHPPct)
+		}
+	case "STALEMATE":
+		headline = fmt.Sprintf("Best survival at %.0f km (STALEMATE, %.0f%% EHP left). Switch to higher-DPS ammo or overheat weapons to break enemy tank.", bestPt.RangeKM, bestPt.RemainingHPPct)
+	default:
+		headline = fmt.Sprintf("Unfavorable 1v1 at all tested ranges (longest survival %ds at %.0f km). Upgrade tank, pull longer range, or disengage.", bestPt.TimeToDieSec, bestPt.RangeKM)
+	}
+
+	return &TacticalAdvisorResult{
+		BestRangeKM:    bestPt.RangeKM,
+		BestVerdict:    bestPt.Verdict,
+		BestTTKSec:     bestPt.TimeToKillSec,
+		SweetSpotLabel: sweetLabel,
+		DangerZone:     dangerLabel,
+		Headline:       headline,
+		Points:         pts,
 	}
 }
 
