@@ -389,4 +389,15 @@ func TestWaveRoomAndHighSecConcordGank(t *testing.T) {
 	if customRes.Verdict != "CLEAR" || customRes.EstRewardISK != 345000 || customRes.TotalEnemies != 3 {
 		t.Errorf("unexpected custom SDE wave result: verdict=%s reward=%.0f total=%d", customRes.Verdict, customRes.EstRewardISK, customRes.TotalEnemies)
 	}
+
+	// 6. Chained Multi-Wave Site Simulation (Wave 1 -> Wave 2 carrying over HP & Cap)
+	wave1 := []WaveEnemySpec{{Name: "Centii Butcher", Class: "Frigate", Count: 2, EHP: 900, DPS: 30, OptimalKM: 10, FalloffKM: 5, TrackingScore: 130, SpeedMS: 600, SigRadiusM: 40, DamageProfile: DamageProfile{EM: 0.5, Thermal: 0.5}}}
+	wave2 := []WaveEnemySpec{{Name: "Centum Fiend", Class: "Cruiser", Count: 2, EHP: 6500, DPS: 95, OptimalKM: 18, FalloffKM: 8, TrackingScore: 36, SpeedMS: 230, SigRadiusM: 135, DamageProfile: DamageProfile{EM: 0.5, Thermal: 0.5}}}
+	multiRes := SimulateMultiWaveSite(cruiserSim, WaveSimRequest{RangeKM: 18, Priority: "ewar_first"}, "Sansha Refuge", []string{"Wave 1", "Wave 2"}, [][]WaveEnemySpec{wave1, wave2}, 650000)
+	if multiRes.Verdict != "CLEAR" || len(multiRes.WaveBreakdown) != 2 || multiRes.TotalEnemies != 4 {
+		t.Errorf("expected 2-wave chained CLEAR with 4 enemies, got verdict=%s breakdown=%d total=%d", multiRes.Verdict, len(multiRes.WaveBreakdown), multiRes.TotalEnemies)
+	}
+	if multiRes.WaveBreakdown[1].ClearedAtSec <= multiRes.WaveBreakdown[0].ClearedAtSec {
+		t.Errorf("expected Wave 2 clear time (%ds) > Wave 1 clear time (%ds)", multiRes.WaveBreakdown[1].ClearedAtSec, multiRes.WaveBreakdown[0].ClearedAtSec)
+	}
 }

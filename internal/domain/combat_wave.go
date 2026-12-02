@@ -407,13 +407,158 @@ func NPCSpecToWaveEnemy(spec *ItemSpecDetail, count int) (WaveEnemySpec, float64
 	}, bounty
 }
 
-// WaveSimRequest configures a multi-enemy PvE/Abyssal wave simulation.
+// PVESiteWave defines one sequential spawn wave inside a multi-wave PvE Site.
+type PVESiteWave struct {
+	WaveNumber  int                    `json:"wave_number"`
+	Label       string                 `json:"label"`
+	TriggerNote string                 `json:"trigger_note,omitempty"`
+	NPCs        []WaveCustomNPCRequest `json:"npcs"`
+}
+
+// PVESiteRecord represents either a curated built-in PvE Site or a user-saved custom multi-wave site in PostgreSQL.
+type PVESiteRecord struct {
+	ID             int64         `json:"id"`
+	UserID         int64         `json:"user_id,omitempty"`
+	Key            string        `json:"key"`
+	Name           string        `json:"name"`
+	Faction        string        `json:"faction"`
+	Category       string        `json:"category"` // High-Sec Anomaly | DED Site | Mission | Abyssal | Custom
+	DefaultRangeKM float64       `json:"default_range_km"`
+	IsBuiltIn      bool          `json:"is_built_in"`
+	Summary        string        `json:"summary,omitempty"`
+	Waves          []PVESiteWave `json:"waves"`
+}
+
+// BuiltInCuratedPVESites returns 10 real EVE Online multi-wave PvE sites using official CCP NPC TypeIDs.
+// Every NPC's HP, Resistances, DPS, EWAR, and Bounty ISK are hydrated from CCP Dogma (cached in PostgreSQL).
+func BuiltInCuratedPVESites() []PVESiteRecord {
+	return []PVESiteRecord{
+		{
+			Key: "sansha_refuge", Name: "Sansha Refuge", Faction: "Sansha", Category: "High-Sec Anomaly",
+			DefaultRangeKM: 18, IsBuiltIn: true,
+			Summary: "3 sequential High-Sec waves (Frigates → Destroyers → Cruisers). Great beginner EM/Thermal site.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Wave 1 (Initial)", TriggerNote: "Last frigate triggers Wave 2", NPCs: []WaveCustomNPCRequest{{TypeID: 16827, Name: "Centii Butcher", Count: 3}}},
+				{WaveNumber: 2, Label: "Wave 2 (Destroyers)", TriggerNote: "Last destroyer triggers Wave 3", NPCs: []WaveCustomNPCRequest{{TypeID: 16827, Name: "Centii Butcher", Count: 2}, {TypeID: 23315, Name: "Centior Abomination", Count: 2}}},
+				{WaveNumber: 3, Label: "Wave 3 (Boss)", NPCs: []WaveCustomNPCRequest{{TypeID: 23315, Name: "Centior Abomination", Count: 1}, {TypeID: 16834, Name: "Centum Fiend", Count: 2}}},
+			},
+		},
+		{
+			Key: "sansha_den", Name: "Sansha Den", Faction: "Sansha", Category: "High-Sec Anomaly",
+			DefaultRangeKM: 20, IsBuiltIn: true,
+			Summary: "3 waves escalating to Battlecruiser. Can escalate to Sansha DED 5/10.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Wave 1 (Initial)", NPCs: []WaveCustomNPCRequest{{TypeID: 16827, Name: "Centii Butcher", Count: 3}, {TypeID: 16834, Name: "Centum Fiend", Count: 2}}},
+				{WaveNumber: 2, Label: "Wave 2 (Cruisers)", NPCs: []WaveCustomNPCRequest{{TypeID: 23315, Name: "Centior Abomination", Count: 2}, {TypeID: 16834, Name: "Centum Fiend", Count: 3}}},
+				{WaveNumber: 3, Label: "Wave 3 (Battlecruiser)", NPCs: []WaveCustomNPCRequest{{TypeID: 16834, Name: "Centum Fiend", Count: 2}, {TypeID: 23320, Name: "Centatis Specter", Count: 1}}},
+			},
+		},
+		{
+			Key: "guristas_refuge", Name: "Guristas Refuge", Faction: "Guristas", Category: "High-Sec Anomaly",
+			DefaultRangeKM: 18, IsBuiltIn: true,
+			Summary: "3 High-Sec Kinetic/Thermal waves. Can escalate to Guristas DED 4/10.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Wave 1 (Initial)", NPCs: []WaveCustomNPCRequest{{TypeID: 16802, Name: "Pithi Infiltrator", Count: 3}}},
+				{WaveNumber: 2, Label: "Wave 2 (Destroyers)", NPCs: []WaveCustomNPCRequest{{TypeID: 16802, Name: "Pithi Infiltrator", Count: 2}, {TypeID: 23285, Name: "Pithior Nihilist", Count: 2}}},
+				{WaveNumber: 3, Label: "Wave 3 (Cruisers)", NPCs: []WaveCustomNPCRequest{{TypeID: 23285, Name: "Pithior Nihilist", Count: 1}, {TypeID: 16807, Name: "Pithum Killer", Count: 2}}},
+			},
+		},
+		{
+			Key: "guristas_den", Name: "Guristas Den", Faction: "Guristas", Category: "High-Sec Anomaly",
+			DefaultRangeKM: 20, IsBuiltIn: true,
+			Summary: "3 waves up to Pithatis Battlecruiser. Strong Kinetic/Thermal tank check.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Wave 1 (Initial)", NPCs: []WaveCustomNPCRequest{{TypeID: 16802, Name: "Pithi Infiltrator", Count: 3}, {TypeID: 16807, Name: "Pithum Killer", Count: 2}}},
+				{WaveNumber: 2, Label: "Wave 2 (Cruisers)", NPCs: []WaveCustomNPCRequest{{TypeID: 23285, Name: "Pithior Nihilist", Count: 2}, {TypeID: 16807, Name: "Pithum Killer", Count: 3}}},
+				{WaveNumber: 3, Label: "Wave 3 (Battlecruiser)", NPCs: []WaveCustomNPCRequest{{TypeID: 16807, Name: "Pithum Killer", Count: 2}, {TypeID: 23290, Name: "Pithatis Assassin", Count: 1}}},
+			},
+		},
+		{
+			Key: "serpentis_den", Name: "Serpentis Den", Faction: "Serpentis", Category: "High-Sec Anomaly",
+			DefaultRangeKM: 18, IsBuiltIn: true,
+			Summary: "2 Thermal/Kinetic waves with Serpentis Coreli frigates & Corelum cruisers.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Wave 1 (Initial)", NPCs: []WaveCustomNPCRequest{{TypeID: 16849, Name: "Coreli Defender", Count: 3}, {TypeID: 16854, Name: "Corelum Chief Guard", Count: 2}}},
+				{WaveNumber: 2, Label: "Wave 2 (Reinforcements)", NPCs: []WaveCustomNPCRequest{{TypeID: 16849, Name: "Coreli Defender", Count: 2}, {TypeID: 16854, Name: "Corelum Chief Guard", Count: 3}}},
+			},
+		},
+		{
+			Key: "angel_den", Name: "Angel Den", Faction: "Angel", Category: "High-Sec Anomaly",
+			DefaultRangeKM: 18, IsBuiltIn: true,
+			Summary: "2 fast Explosive/Kinetic waves with Angel Cartel Gistii & Gistum hulls.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Wave 1 (Initial)", NPCs: []WaveCustomNPCRequest{{TypeID: 16769, Name: "Gistii Ambusher", Count: 3}, {TypeID: 16774, Name: "Gistum Breaker", Count: 2}}},
+				{WaveNumber: 2, Label: "Wave 2 (Reinforcements)", NPCs: []WaveCustomNPCRequest{{TypeID: 16769, Name: "Gistii Ambusher", Count: 2}, {TypeID: 16774, Name: "Gistum Breaker", Count: 3}}},
+			},
+		},
+		{
+			Key: "blood_den", Name: "Blood Raider Den", Faction: "Blood Raiders", Category: "High-Sec Anomaly",
+			DefaultRangeKM: 18, IsBuiltIn: true,
+			Summary: "2 EM/Thermal waves with Blood Raider capacitor neutralizer threat.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Wave 1 (Initial)", NPCs: []WaveCustomNPCRequest{{TypeID: 16786, Name: "Corpii Diviner", Count: 3}, {TypeID: 16791, Name: "Corpum Arch Sage", Count: 2}}},
+				{WaveNumber: 2, Label: "Wave 2 (Reinforcements)", NPCs: []WaveCustomNPCRequest{{TypeID: 16786, Name: "Corpii Diviner", Count: 2}, {TypeID: 16791, Name: "Corpum Arch Sage", Count: 3}}},
+			},
+		},
+		{
+			Key: "sansha_ded_4", Name: "Sansha DED 4/10 (Final Room)", Faction: "Sansha", Category: "DED Site",
+			DefaultRangeKM: 22, IsBuiltIn: true,
+			Summary: "2 heavy DED waves culminating in Centus Dark Lord Battleship.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Wave 1 (Escorts)", NPCs: []WaveCustomNPCRequest{{TypeID: 16827, Name: "Centii Butcher", Count: 3}, {TypeID: 16834, Name: "Centum Fiend", Count: 3}}},
+				{WaveNumber: 2, Label: "Wave 2 (Overseer)", NPCs: []WaveCustomNPCRequest{{TypeID: 23320, Name: "Centatis Specter", Count: 2}, {TypeID: 16838, Name: "Centus Dark Lord", Count: 1}}},
+			},
+		},
+		{
+			Key: "guristas_l4_pocket", Name: "Guristas L4 Mission Pocket", Faction: "Guristas", Category: "Mission",
+			DefaultRangeKM: 26, IsBuiltIn: true,
+			Summary: "2 heavy L4 waves with Pith Conquistador Battleships.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Wave 1 (Vanguard)", NPCs: []WaveCustomNPCRequest{{TypeID: 16802, Name: "Pithi Infiltrator", Count: 4}, {TypeID: 16807, Name: "Pithum Killer", Count: 2}, {TypeID: 16811, Name: "Pith Conquistador", Count: 1}}},
+				{WaveNumber: 2, Label: "Wave 2 (Main Fleet)", NPCs: []WaveCustomNPCRequest{{TypeID: 23290, Name: "Pithatis Assassin", Count: 2}, {TypeID: 16811, Name: "Pith Conquistador", Count: 2}}},
+			},
+		},
+		{
+			Key: "abyssal_t2_pocket", Name: "Abyssal T2 Agitated Pocket", Faction: "Triglavian", Category: "Abyssal",
+			DefaultRangeKM: 18, IsBuiltIn: true,
+			Summary: "2 Triglavian rooms: Starving Damavik + Harrowing Kikimora + Starving Vedmak.",
+			Waves: []PVESiteWave{
+				{WaveNumber: 1, Label: "Room 1 (Vanguard)", NPCs: []WaveCustomNPCRequest{{TypeID: 47910, Name: "Starving Damavik", Count: 2}, {TypeID: 49724, Name: "Harrowing Kikimora", Count: 2}}},
+				{WaveNumber: 2, Label: "Room 2 (Vedmak)", NPCs: []WaveCustomNPCRequest{{TypeID: 47910, Name: "Starving Damavik", Count: 2}, {TypeID: 47914, Name: "Starving Vedmak", Count: 1}}},
+			},
+		},
+	}
+}
+
+// LookupCuratedPVESite returns a built-in curated multi-wave PvE site by key.
+func LookupCuratedPVESite(key string) (PVESiteRecord, bool) {
+	k := strings.ToLower(strings.TrimSpace(key))
+	for _, s := range BuiltInCuratedPVESites() {
+		if s.Key == k {
+			return s, true
+		}
+	}
+	return PVESiteRecord{}, false
+}
+
+// WaveSimRequest configures a multi-enemy or multi-wave PvE/Abyssal simulation.
 type WaveSimRequest struct {
 	Fit         ShipFit                `json:"fit"`
 	ScenarioKey string                 `json:"scenario_key"`
-	Priority    string                 `json:"priority"` // ewar_first | smallest_first | boss_first
+	SiteKey     string                 `json:"site_key,omitempty"`     // Curated multi-wave PvE site key
+	Priority    string                 `json:"priority"`               // ewar_first | smallest_first | boss_first
 	RangeKM     float64                `json:"range_km"`
-	CustomNPCs  []WaveCustomNPCRequest `json:"custom_npcs,omitempty"` // Optional real CCP SDE/ESI NPC wave
+	CustomNPCs  []WaveCustomNPCRequest `json:"custom_npcs,omitempty"`  // Single-wave real CCP NPC list
+	CustomWaves []PVESiteWave          `json:"custom_waves,omitempty"` // Chained multi-wave real CCP NPC list
+}
+
+// WaveStageSummary captures the clear time and remaining pilot status after each sequential wave.
+type WaveStageSummary struct {
+	WaveNumber     int     `json:"wave_number"`
+	Label          string  `json:"label"`
+	ClearedAtSec   int     `json:"cleared_at_sec"`
+	EnemiesInWave  int     `json:"enemies_in_wave"`
+	RemainingHPPct float64 `json:"remaining_hp_pct"`
 }
 
 // WaveKillEntry records when an individual enemy ship in the wave was destroyed.
@@ -451,6 +596,7 @@ type WaveSimulationResult struct {
 	EstRewardISK    float64             `json:"est_reward_isk"`
 	FitCostISK      float64             `json:"fit_cost_isk"`
 	RiskRewardNote  string              `json:"risk_reward_note"`
+	WaveBreakdown   []WaveStageSummary  `json:"wave_breakdown,omitempty"`
 	KillLog         []WaveKillEntry     `json:"kill_log"`
 	Points          []WaveTimelinePoint `json:"points"`
 }
@@ -458,6 +604,7 @@ type WaveSimulationResult struct {
 type liveWaveEnemy struct {
 	spec           WaveEnemySpec
 	label          string
+	waveNum        int
 	hp             float64
 	alive          bool
 	destroyedAtSec int
@@ -468,19 +615,37 @@ func SimulateWaveRoom(sim *FitSimulationResult, req WaveSimRequest) *WaveSimulat
 	return SimulateWaveRoomWithCustomEnemies(sim, req, nil, 0)
 }
 
-// SimulateWaveRoomWithCustomEnemies runs a deterministic 1-second multi-enemy wave simulation.
-// When customEnemies is non-empty, it simulates that exact real CCP SDE/ESI NPC wave with its official Bounty ISK.
+// SimulateWaveRoomWithCustomEnemies runs a deterministic 1-second single-wave simulation.
 func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequest, customEnemies []WaveEnemySpec, totalBountyISK float64) *WaveSimulationResult {
-	sc := LookupWaveScenario(req.ScenarioKey)
 	if len(customEnemies) > 0 {
+		return SimulateMultiWaveSite(
+			sim, req,
+			fmt.Sprintf("Custom CCP SDE Wave (%d ship types)", len(customEnemies)),
+			[]string{"Wave 1"},
+			[][]WaveEnemySpec{customEnemies},
+			totalBountyISK,
+		)
+	}
+	sc := LookupWaveScenario(req.ScenarioKey)
+	return SimulateMultiWaveSite(sim, req, sc.Name, []string{"Wave 1"}, [][]WaveEnemySpec{sc.Enemies}, sc.EstRewardISK)
+}
+
+// SimulateMultiWaveSite runs a deterministic 1-second chained multi-wave simulation (Wave 1 -> Wave 2 -> Wave N, up to 480s).
+// Pilot Shield, Armor, Hull, and Capacitor carry over seamlessly from one wave to the next.
+func SimulateMultiWaveSite(sim *FitSimulationResult, req WaveSimRequest, siteName string, waveLabels []string, resolvedWaves [][]WaveEnemySpec, totalBountyISK float64) *WaveSimulationResult {
+	sc := LookupWaveScenario(req.ScenarioKey)
+	if siteName != "" {
+		var flat []WaveEnemySpec
+		for _, w := range resolvedWaves {
+			flat = append(flat, w...)
+		}
 		sc = WaveScenarioPreset{
-			Key:          "custom_sde_wave",
-			Name:         fmt.Sprintf("Custom CCP SDE Wave (%d ship types)", len(customEnemies)),
-			Category:     "Custom SDE",
+			Key:          req.SiteKey,
+			Name:         siteName,
+			Category:     "Multi-Wave Site",
 			EstRewardISK: totalBountyISK,
 			DefaultRange: 18,
-			Summary:      "Real CCP SDE/ESI NPC entities with official Dogma HP, Resistances, DPS, EWAR, and Bounty ISK.",
-			Enemies:      customEnemies,
+			Enemies:      flat,
 		}
 	}
 	distKM := req.RangeKM
@@ -492,21 +657,52 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 		priority = "ewar_first"
 	}
 
-	// Expand enemy counts into individual ships
-	enemies := make([]*liveWaveEnemy, 0, 12)
-	for _, sp := range sc.Enemies {
-		for i := 1; i <= sp.Count; i++ {
-			lbl := sp.Name
-			if sp.Count > 1 {
-				lbl = fmt.Sprintf("%s #%d", sp.Name, i)
+	// Build sequential wave batches
+	waveBatches := make([][]*liveWaveEnemy, 0, len(resolvedWaves))
+	totalEnemies := 0
+	var avgDmg DamageProfile
+	var totalDPSWeight float64
+	for wi, specs := range resolvedWaves {
+		batch := make([]*liveWaveEnemy, 0, 8)
+		for _, sp := range specs {
+			for i := 1; i <= sp.Count; i++ {
+				lbl := sp.Name
+				if sp.Count > 1 {
+					lbl = fmt.Sprintf("%s #%d", sp.Name, i)
+				}
+				if len(resolvedWaves) > 1 {
+					lbl = fmt.Sprintf("[W%d] %s", wi+1, lbl)
+				}
+				batch = append(batch, &liveWaveEnemy{
+					spec:    sp,
+					label:   lbl,
+					waveNum: wi + 1,
+					hp:      sp.EHP,
+					alive:   true,
+				})
+				totalEnemies++
+				w := math.Max(sp.DPS, 1)
+				avgDmg.EM += sp.DamageProfile.EM * w
+				avgDmg.Thermal += sp.DamageProfile.Thermal * w
+				avgDmg.Kinetic += sp.DamageProfile.Kinetic * w
+				avgDmg.Explosive += sp.DamageProfile.Explosive * w
+				totalDPSWeight += w
 			}
-			enemies = append(enemies, &liveWaveEnemy{
-				spec:  sp,
-				label: lbl,
-				hp:    sp.EHP,
-				alive: true,
-			})
 		}
+		if len(batch) > 0 {
+			waveBatches = append(waveBatches, batch)
+		}
+	}
+	if len(waveBatches) == 0 {
+		return &WaveSimulationResult{Scenario: sc, Priority: priority, RangeKM: distKM, Verdict: "CLEAR", VerdictDetail: "No enemies in site."}
+	}
+	if totalDPSWeight > 0 {
+		avgDmg.EM /= totalDPSWeight
+		avgDmg.Thermal /= totalDPSWeight
+		avgDmg.Kinetic /= totalDPSWeight
+		avgDmg.Explosive /= totalDPSWeight
+	} else {
+		avgDmg = DamageProfile{EM: 0.25, Thermal: 0.25, Kinetic: 0.25, Explosive: 0.25}
 	}
 
 	classWeight := func(cls string) int {
@@ -524,9 +720,9 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 		}
 	}
 
-	pickTarget := func() *liveWaveEnemy {
+	pickTarget := func(active []*liveWaveEnemy) *liveWaveEnemy {
 		var best *liveWaveEnemy
-		for _, e := range enemies {
+		for _, e := range active {
 			if !e.alive {
 				continue
 			}
@@ -560,27 +756,8 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 		return best
 	}
 
-	// Pilot 3-layer HP state (using average damage profile of the wave)
+	// Pilot 3-layer HP state
 	use3Layer := sim.Shield.RawHP+sim.Armor.RawHP+sim.Structure.RawHP > 0
-	var avgDmg DamageProfile
-	var totalDPSWeight float64
-	for _, e := range enemies {
-		w := math.Max(e.spec.DPS, 1)
-		avgDmg.EM += e.spec.DamageProfile.EM * w
-		avgDmg.Thermal += e.spec.DamageProfile.Thermal * w
-		avgDmg.Kinetic += e.spec.DamageProfile.Kinetic * w
-		avgDmg.Explosive += e.spec.DamageProfile.Explosive * w
-		totalDPSWeight += w
-	}
-	if totalDPSWeight > 0 {
-		avgDmg.EM /= totalDPSWeight
-		avgDmg.Thermal /= totalDPSWeight
-		avgDmg.Kinetic /= totalDPSWeight
-		avgDmg.Explosive /= totalDPSWeight
-	} else {
-		avgDmg = DamageProfile{EM: 0.25, Thermal: 0.25, Kinetic: 0.25, Explosive: 0.25}
-	}
-
 	var (
 		maxShield, shieldHP float64
 		maxArmor, armorHP   float64
@@ -628,11 +805,13 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 		capBurnoutSec   int
 		peakIncomingDPS float64
 		lockDelaySec    int
-		killLog         = make([]WaveKillEntry, 0, len(enemies))
-		points          = make([]WaveTimelinePoint, 0, 110)
+		curWaveIdx      int
+		waveStartSec    int
+		killLog         = make([]WaveKillEntry, 0, totalEnemies)
+		waveBreakdown   = make([]WaveStageSummary, 0, len(waveBatches))
+		points          = make([]WaveTimelinePoint, 0, 140)
 	)
 
-	// Target lock switch time based on Scan Resolution (faster scan res = shorter switch)
 	switchDelay := 2
 	if sim.Targeting.ScanResolutionMM >= 450 {
 		switchDelay = 1
@@ -640,18 +819,19 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 		switchDelay = 3
 	}
 
-	maxSec := 300
+	maxSec := 480
 	var currentTarget *liveWaveEnemy
 	for t := 0; t <= maxSec; t++ {
-		aliveCount := 0
+		activeEnemies := waveBatches[curWaveIdx]
+		aliveInWave := 0
 		anyWeb := false
 		anyScram := false
 		totalNeut := 0.0
-		for _, e := range enemies {
+		for _, e := range activeEnemies {
 			if !e.alive {
 				continue
 			}
-			aliveCount++
+			aliveInWave++
 			if e.spec.HasWeb && distKM <= 14 {
 				anyWeb = true
 			}
@@ -663,7 +843,45 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 			}
 		}
 
-		// Compute pilot effective speed & signature under surviving enemy EWAR
+		// Advance to next wave immediately when current wave is cleared!
+		if aliveInWave == 0 {
+			wLbl := fmt.Sprintf("Wave %d", curWaveIdx+1)
+			if curWaveIdx < len(waveLabels) && waveLabels[curWaveIdx] != "" {
+				wLbl = waveLabels[curWaveIdx]
+			}
+			waveBreakdown = append(waveBreakdown, WaveStageSummary{
+				WaveNumber:     curWaveIdx + 1,
+				Label:          wLbl,
+				ClearedAtSec:   t,
+				EnemiesInWave:  len(activeEnemies),
+				RemainingHPPct: math.Round(math.Max(0, currentPilotEHP()/pilotMaxEHP*100)*10) / 10,
+			})
+			if curWaveIdx+1 < len(waveBatches) {
+				curWaveIdx++
+				waveStartSec = t
+				currentTarget = nil
+				lockDelaySec = switchDelay
+				activeEnemies = waveBatches[curWaveIdx]
+				aliveInWave = len(activeEnemies)
+			} else {
+				clearSec = t
+				points = append(points, WaveTimelinePoint{
+					Second:       t,
+					PilotHPPct:   math.Round(math.Max(0, currentPilotEHP()/pilotMaxEHP*100)*10) / 10,
+					PilotCapPct:  math.Round(math.Max(0, pilotCap/pilotMaxCap*100)*10) / 10,
+					EnemiesAlive: 0,
+					IncomingDPS:  0,
+				})
+				break
+			}
+		}
+
+		// Total remaining enemies across current + future waves
+		totalRemaining := aliveInWave
+		for wi := curWaveIdx + 1; wi < len(waveBatches); wi++ {
+			totalRemaining += len(waveBatches[wi])
+		}
+
 		pilotSpeed := sim.Navigation.MaxVelocityMS
 		pilotSig := sim.Navigation.SignatureRadiusM
 		if pilotSig <= 0 {
@@ -681,13 +899,12 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 			pilotSpeed *= 0.40
 		}
 
-		// Sum incoming DPS from all surviving enemies using CCP turret hit-chance
 		incomingDPS := 0.0
-		for _, e := range enemies {
+		for _, e := range activeEnemies {
 			if !e.alive {
 				continue
 			}
-			eDist := math.Min(distKM, e.spec.OptimalKM) // NPCs burn toward their optimal
+			eDist := math.Min(distKM, e.spec.OptimalKM)
 			if e.spec.Class == "Battleship" || e.spec.Class == "Battlecruiser" {
 				eDist = distKM
 			}
@@ -695,7 +912,7 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 			hitP := ccpTurretHitChance(eDist, e.spec.OptimalKM, e.spec.FalloffKM, e.spec.TrackingScore, ang, pilotSig)
 			ramp := 1.0
 			if e.spec.IsTrigRamp {
-				ramp = math.Min(2.5, 1.0+float64(t)*0.02)
+				ramp = math.Min(2.5, 1.0+float64(t-waveStartSec)*0.02)
 			}
 			incomingDPS += e.spec.DPS * ccpTurretAvgDamageMult(hitP) * ramp
 		}
@@ -704,20 +921,16 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 		}
 
 		pEHP := currentPilotEHP()
-		if t%3 == 0 || aliveCount == 0 || isPilotDead() || t == maxSec {
+		if t%3 == 0 || isPilotDead() || t == maxSec {
 			points = append(points, WaveTimelinePoint{
 				Second:       t,
 				PilotHPPct:   math.Round(math.Max(0, pEHP/pilotMaxEHP*100)*10) / 10,
 				PilotCapPct:  math.Round(math.Max(0, pilotCap/pilotMaxCap*100)*10) / 10,
-				EnemiesAlive: aliveCount,
+				EnemiesAlive: totalRemaining,
 				IncomingDPS:  math.Round(incomingDPS*10) / 10,
 			})
 		}
 
-		if aliveCount == 0 {
-			clearSec = t
-			break
-		}
 		if isPilotDead() {
 			ttdSec = t
 			break
@@ -779,9 +992,9 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 			pilotLegacyHP = math.Min(pilotMaxEHP, pilotLegacyHP+activeTank-incomingDPS)
 		}
 
-		// Pilot offense tick against priority target
+		// Pilot offense tick against priority target in current wave
 		if currentTarget == nil || !currentTarget.alive {
-			currentTarget = pickTarget()
+			currentTarget = pickTarget(activeEnemies)
 			if t > 0 && currentTarget != nil {
 				lockDelaySec = switchDelay
 			}
@@ -792,7 +1005,7 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 			} else {
 				tDist := distKM
 				if currentTarget.spec.Class == "Frigate" && tDist > 12 {
-					tDist = 10 // Tackler frigates close to web/scram range
+					tDist = 10
 				}
 				applied := computeAppliedDPSAtRange(sim.Offense, sim.Targeting.MaxTargetingRangeKM, tDist, currentTarget.spec.SpeedMS, currentTarget.spec.SigRadiusM, false)
 				currentTarget.hp -= applied
@@ -814,24 +1027,26 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 
 	remPct := math.Round(math.Max(0, currentPilotEHP()/pilotMaxEHP*100)*10) / 10
 	verdict := "TIMEOUT"
-	detail := fmt.Sprintf("Cleared %d/%d enemies in 300s (%.0f%% EHP left). Increase DPS or switch ammo for faster room clears.", len(killLog), len(enemies), remPct)
+	detail := fmt.Sprintf("Cleared %d/%d enemies in %ds (%.0f%% EHP left). Increase DPS or switch ammo for faster clears.", len(killLog), totalEnemies, maxSec, remPct)
 	switch {
 	case clearSec > 0:
 		verdict = "CLEAR"
-		detail = fmt.Sprintf("Wave cleared in %ds with %.0f%% EHP remaining (peak incoming %.0f DPS).", clearSec, remPct, peakIncomingDPS)
+		detail = fmt.Sprintf("Cleared all %d wave(s) (%d ships) in %ds with %.0f%% EHP remaining (peak %.0f DPS).", len(waveBatches), totalEnemies, clearSec, remPct, peakIncomingDPS)
 	case ttdSec > 0:
 		verdict = "DESTROYED"
-		detail = fmt.Sprintf("Ship destroyed at %ds (%d/%d enemies killed, peak incoming %.0f DPS). Try 'Kill EWAR First' or upgrade tank.", ttdSec, len(killLog), len(enemies), peakIncomingDPS)
+		detail = fmt.Sprintf("Destroyed on Wave %d at %ds (%d/%d killed, peak %.0f DPS). Try 'Kill EWAR First' or upgrade tank.", curWaveIdx+1, ttdSec, len(killLog), totalEnemies, peakIncomingDPS)
 	}
 
-	riskNote := "Configure Jita pricing to compare fit cost vs room reward."
+	riskNote := "Configure Jita pricing to compare fit cost vs site bounty."
 	if sim.TotalFitCostISK > 0 && sc.EstRewardISK > 0 {
 		roomsToPay := math.Ceil(sim.TotalFitCostISK / sc.EstRewardISK)
 		if verdict == "CLEAR" {
-			riskNote = fmt.Sprintf("Safe ISK Loop: Fit costs %.1fM ISK vs ~%.1fM ISK/room (~%.0f rooms to pay off hull + fit).", sim.TotalFitCostISK/1e6, sc.EstRewardISK/1e6, roomsToPay)
+			riskNote = fmt.Sprintf("Safe ISK Loop: Fit costs %.1fM ISK vs %.2fM ISK official CCP Bounty (~%.0f sites to pay off fit).", sim.TotalFitCostISK/1e6, sc.EstRewardISK/1e6, roomsToPay)
 		} else {
-			riskNote = fmt.Sprintf("ISK Loss Warning: Risking %.1fM ISK fit for ~%.1fM ISK reward! Do not fly this room until tank survives.", sim.TotalFitCostISK/1e6, sc.EstRewardISK/1e6)
+			riskNote = fmt.Sprintf("ISK Loss Warning: Risking %.1fM ISK fit for %.2fM ISK bounty! Do not fly this site until tank survives.", sim.TotalFitCostISK/1e6, sc.EstRewardISK/1e6)
 		}
+	} else if sc.EstRewardISK > 0 {
+		riskNote = fmt.Sprintf("Official CCP Bounty Total: %.2fM ISK across %d wave(s).", sc.EstRewardISK/1e6, len(waveBatches))
 	}
 
 	return &WaveSimulationResult{
@@ -845,11 +1060,12 @@ func SimulateWaveRoomWithCustomEnemies(sim *FitSimulationResult, req WaveSimRequ
 		CapBurnoutSec:   capBurnoutSec,
 		PeakIncomingDPS: math.Round(peakIncomingDPS*10) / 10,
 		RemainingHPPct:  remPct,
-		TotalEnemies:    len(enemies),
+		TotalEnemies:    totalEnemies,
 		EnemiesKilled:   len(killLog),
 		EstRewardISK:    sc.EstRewardISK,
 		FitCostISK:      sim.TotalFitCostISK,
 		RiskRewardNote:  riskNote,
+		WaveBreakdown:   waveBreakdown,
 		KillLog:         killLog,
 		Points:          points,
 	}

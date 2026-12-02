@@ -139,6 +139,41 @@ func (h *Handlers) HandleTacticalNPCs(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, map[string]any{"npcs": npcs})
 }
 
+// HandleTacticalListPVESites returns curated built-in multi-wave PvE sites + user-saved custom sites.
+func (h *Handlers) HandleTacticalListPVESites(w http.ResponseWriter, r *http.Request) {
+	sites := h.svc.ListTacticalPVESites(r.Context(), 0)
+	h.writeJSON(w, http.StatusOK, map[string]any{"sites": sites})
+}
+
+// HandleTacticalSavePVESite saves a user's custom multi-wave PvE site into PostgreSQL.
+func (h *Handlers) HandleTacticalSavePVESite(w http.ResponseWriter, r *http.Request) {
+	var rec domain.PVESiteRecord
+	if err := json.NewDecoder(r.Body).Decode(&rec); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid PvE site JSON payload"})
+		return
+	}
+	saved, err := h.svc.SaveTacticalPVESite(r.Context(), rec)
+	if err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{"site": saved})
+}
+
+// HandleTacticalDeletePVESite deletes a user-owned custom PvE site from PostgreSQL.
+func (h *Handlers) HandleTacticalDeletePVESite(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid site id"})
+		return
+	}
+	if err := h.svc.DeleteTacticalPVESite(r.Context(), id); err != nil {
+		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+}
+
 // HandleTacticalWave runs a multi-enemy PvE / Abyssal wave room simulation.
 func (h *Handlers) HandleTacticalWave(w http.ResponseWriter, r *http.Request) {
 	var req domain.WaveSimRequest

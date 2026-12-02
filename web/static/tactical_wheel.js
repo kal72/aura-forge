@@ -82,6 +82,7 @@
 		const factions = (bootData && bootData.factions) || [];
 		const duelOpponents = (bootData && bootData.duel_opponents) || [];
 		const waveScenarios = (bootData && bootData.wave_scenarios) || [];
+		const initialPVESites = (bootData && bootData.pve_sites) || [];
 		const initialSaved = (bootData && bootData.saved_fittings) || [];
 		const defaultFit = presets.length > 0 ? JSON.parse(JSON.stringify(presets[0].fit)) : {
 			name: 'Omen — Imperial Pulse Cruiser',
@@ -140,10 +141,13 @@
 			duelStale: false,
 			duelScrubIdx: 0,
 
-			// Combat Arena Fase 2: Multi-Enemy PvE Wave & High-Sec CONCORD Gank state
+			// Combat Arena Fase 2: Multi-Wave Curated Sites, Custom Builder (Save to DB) & High-Sec CONCORD Gank
 			waveTab: 'wave', // 'wave' | 'gank'
-			waveMode: 'preset', // 'preset' | 'custom_npc'
+			waveMode: 'curated', // 'curated' | 'custom_npc'
 			waveScenarios: waveScenarios,
+			pveSites: initialPVESites,
+			activeSiteKey: 'sansha_refuge',
+			activeCustomSiteWaves: null,
 			waveScenarioKey: 'hs_anomaly',
 			wavePriority: 'ewar_first',
 			waveRangeKM: 18,
@@ -154,7 +158,10 @@
 			npcSearchQuery: '',
 			npcResults: [],
 			loadingNPCs: false,
-			customWaveNPCs: [], // [{ type_id, name, faction, class, count }]
+			customWaves: [{ wave_number: 1, label: 'Wave 1', npcs: [] }],
+			activeBuilderWaveIdx: 0,
+			customSiteName: '',
+			savingPVESite: false,
 			gankSec: 0.6,
 			gankType: 'catalyst',
 			gankCount: 3,
@@ -1635,13 +1642,46 @@
 				}
 			},
 
+			selectPVESite(site) {
+				if (!site) return;
+				this.waveMode = 'curated';
+				this.activeSiteKey = site.key;
+				this.waveRangeKM = site.default_range_km || 18;
+				if (site.is_built_in) {
+					this.activeCustomSiteWaves = null;
+				} else {
+					this.activeCustomSiteWaves = site.waves || [];
+				}
+				this.runWaveSim();
+			},
+
+			addBuilderWave() {
+				if (this.customWaves.length >= 5) return;
+				const num = this.customWaves.length + 1;
+				this.customWaves.push({ wave_number: num, label: 'Wave ' + num, npcs: [] });
+				this.activeBuilderWaveIdx = this.customWaves.length - 1;
+			},
+
+			removeBuilderWave(idx) {
+				if (this.customWaves.length <= 1) return;
+				this.customWaves.splice(idx, 1);
+				this.customWaves.forEach((w, i) => {
+					w.wave_number = i + 1;
+					w.label = 'Wave ' + (i + 1);
+				});
+				this.activeBuilderWaveIdx = Math.min(this.activeBuilderWaveIdx, this.customWaves.length - 1);
+				this.runWaveSim();
+			},
+
 			addCustomWaveNPC(npc) {
 				if (!npc || !npc.type_id) return;
-				const existing = this.customWaveNPCs.find((x) => x.type_id === npc.type_id);
+				const wave = this.customWaves[this.activeBuilderWaveIdx] || this.customWaves[0];
+				if (!wave) return;
+				const existing = wave.npcs.find((x) => x.type_id === npc.type_id);
 				if (existing) {
 					existing.count = Math.min(20, existing.count + 1);
 				} else {
-					this.customWaveNPCs.push({
+					wave.npcs.push({
 						type_id: npc.type_id,
 						name: npc.name,
 						faction: npc.faction || '',
@@ -1654,17 +1694,79 @@
 			},
 
 			adjustCustomWaveNPC(idx, delta) {
-				const item = this.customWaveNPCs[idx];
-				if (!item) return;
-				item.count += delta;
-				if (item.count <= 0) {
-					this.customWaveNPCs.splice(idx, 1);
-				} else if (item.count > 20) {
-					item.count = 20;
+				const wave = this.customWaves[this.activeBuilderWaveIdx] || this.customWaves[0];
+				if (!wave || !wave.npcs[idx]) return;
+				wave.npcs[idx].count += delta;
+				if (wave.npcs[idx].count <= 0) {
+					wave.npcs.splice(idx, 1);
+				} else if (wave.npcs[idx].count > 20) {
+					wave.npcs[idx].count = 20;
 				}
-				if (this.customWaveNPCs.length > 0) {
+				if (this.customWaves.some((w) => w.npcs.length > 0)) {
 					this.runWaveSim();
 				}
+			},
+
+			async saveCustomPVESite() {
+				const name = (this.customSiteName || '').trim();
+				const nonEmptyWaves = this.customWaves.filter((w) => w.npcs && w.npcs.length > 0);
+				if (!name) {
+					this.notify('Enter a Site Name before saving');
+					return;
+				}
+				if (nonEmptyWaves.length === 0) {
+					this.notify('Add at least one NPC to save a custom site');
+					return;
+				}
+				this.savingPVESite = true;
+				try {
+					const res = await fetch('/tactical/api/pve-sites', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({
+							name: name,
+							faction: (nonEmptyWaves[0].npcs[0] && nonEmptyWaves[0].npcs[0].faction) || 'Custom',
+							category: 'Custom',
+							default_range_km: Number(this.waveRangeKM) || 18,
+							waves: nonEmptyWaves.map((w, i) => ({
+								wave_number: i + 1,
+								label: 'Wave ' + (i + 1),
+								npcs: w.npcs.map((n) => ({ type_id: n.type_id, name: n.name, count: n.count })),
+							})),
+						}),
+					});
+					const data = await res.json();
+					if (!res.ok) {
+						this.notify(data.error || 'Failed to save custom site');
+						return;
+					}
+					if (data && data.site) {
+						this.pveSites.push(data.site);
+						this.customSiteName = '';
+						this.selectPVESite(data.site);
+						this.notify('Saved custom site "' + data.site.name + '" to database');
+					}
+				} catch (_) {
+					this.notify('Network error saving custom site');
+				} finally {
+					this.savingPVESite = false;
+				}
+			},
+
+			async deleteCustomPVESite(site) {
+				if (!site || !site.id) return;
+				try {
+					const res = await fetch('/tactical/api/pve-sites/' + site.id, { method: 'DELETE' });
+					if (res.ok) {
+						this.pveSites = this.pveSites.filter((s) => s.id !== site.id);
+						if (this.activeSiteKey === site.key) {
+							this.activeSiteKey = 'sansha_refuge';
+							this.activeCustomSiteWaves = null;
+							this.runWaveSim();
+						}
+						this.notify('Deleted custom site');
+					}
+				} catch (_) {}
 			},
 
 			async runWaveSim() {
@@ -1677,12 +1779,21 @@
 						priority: this.wavePriority,
 						range_km: Number(this.waveRangeKM) || 18,
 					};
-					if (this.waveMode === 'custom_npc' && this.customWaveNPCs.length > 0) {
-						payload.custom_npcs = this.customWaveNPCs.map((x) => ({
-							type_id: x.type_id,
-							name: x.name,
-							count: x.count,
-						}));
+					if (this.waveMode === 'custom_npc') {
+						const nonEmpty = this.customWaves.filter((w) => w.npcs && w.npcs.length > 0);
+						if (nonEmpty.length > 0) {
+							payload.custom_waves = nonEmpty.map((w, i) => ({
+								wave_number: i + 1,
+								label: 'Wave ' + (i + 1),
+								npcs: w.npcs.map((x) => ({ type_id: x.type_id, name: x.name, count: x.count })),
+							}));
+						} else {
+							payload.site_key = this.activeSiteKey || 'sansha_refuge';
+						}
+					} else if (this.activeCustomSiteWaves && this.activeCustomSiteWaves.length > 0) {
+						payload.custom_waves = this.activeCustomSiteWaves;
+					} else {
+						payload.site_key = this.activeSiteKey || 'sansha_refuge';
 					}
 					const res = await fetch('/tactical/api/wave', {
 						method: 'POST',

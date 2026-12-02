@@ -977,42 +977,103 @@ templ TacticalPage(data *service.TacticalViewData) {
 								</div>
 							</div>
 
-							<!-- SUB-TAB A: MULTI-ENEMY PvE / ABYSSAL WAVE (PRESETS + REAL CCP SDE NPC BUILDER) -->
+							<!-- SUB-TAB A: MULTI-WAVE CURATED PvE SITES + CUSTOM MULTI-WAVE BUILDER (SAVE TO DB) -->
 							<div x-show="waveTab === 'wave'" class="space-y-3">
-								<!-- Mode Switch: Preset Waves vs Custom Real CCP SDE NPCs -->
+								<!-- Mode Switch: Curated & Saved Sites vs Custom Multi-Wave Builder -->
 								<div class="flex flex-wrap items-center justify-between gap-2">
 									<div class="flex items-center gap-1 rounded-lg border border-slate-700/70 bg-slate-950/70 p-0.5 text-[10.5px] font-semibold">
 										<button
 											type="button"
-											@click="waveMode = 'preset'; runWaveSim()"
-											:class="waveMode === 'preset' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'"
-											class="rounded-md px-2 py-1 cursor-pointer transition"
-										>Preset Rooms</button>
+											@click="waveMode = 'curated'; runWaveSim()"
+											:class="waveMode === 'curated' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'"
+											class="rounded-md px-2.5 py-1 cursor-pointer transition"
+										>Curated &amp; Saved Sites</button>
 										<button
 											type="button"
 											@click="waveMode = 'custom_npc'; if (npcResults.length === 0) fetchNPCs()"
 											:class="waveMode === 'custom_npc' ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'"
-											class="rounded-md px-2 py-1 cursor-pointer transition"
-										>Custom CCP SDE NPCs</button>
+											class="rounded-md px-2.5 py-1 cursor-pointer transition"
+										>Custom Multi-Wave Builder</button>
 									</div>
-									<span x-show="waveMode === 'custom_npc'" class="text-[10px] font-mono text-violet-300/90">Live CCP Dogma Stats + Official Bounty ISK</span>
+									<span class="text-[10px] font-mono text-violet-300/90">Real CCP Dogma NPC Stats (Cached in PostgreSQL)</span>
 								</div>
 
-								<!-- Preset Scenario Chips -->
-								<div x-show="waveMode === 'preset'" class="flex flex-wrap items-center gap-1.5">
-									<template x-for="sc in waveScenarios" :key="sc.key">
-										<button
-											type="button"
-											@click="waveScenarioKey = sc.key; waveRangeKM = sc.default_range_km; runWaveSim()"
-											:class="waveScenarioKey === sc.key ? 'border-emerald-400 bg-emerald-500/20 text-white' : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500'"
-											class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition"
-											x-text="sc.name"
-										></button>
-									</template>
+								<!-- Mode 1: 10 Curated Multi-Wave Sites + User's Saved Custom Sites -->
+								<div x-show="waveMode === 'curated'" class="space-y-2">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<template x-for="site in pveSites" :key="'ps-' + site.key">
+											<div class="inline-flex items-center">
+												<button
+													type="button"
+													@click="selectPVESite(site)"
+													:class="activeSiteKey === site.key ? (site.is_built_in ? 'border-emerald-400 bg-emerald-500/20 text-white' : 'border-violet-400 bg-violet-500/25 text-white') : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500'"
+													class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition"
+												>
+													<span x-text="site.name"></span>
+													<span class="rounded bg-slate-900/90 px-1 py-0.5 text-[9px] font-mono text-amber-300" x-text="(site.waves ? site.waves.length : 1) + 'W'"></span>
+												</button>
+												<button
+													type="button"
+													x-show="!site.is_built_in"
+													@click.stop="deleteCustomPVESite(site)"
+													title="Delete saved custom site"
+													class="ml-0.5 rounded px-1 py-0.5 text-[10px] text-slate-400 hover:bg-rose-500/25 hover:text-rose-200 cursor-pointer"
+												>×</button>
+											</div>
+										</template>
+									</div>
 								</div>
 
-								<!-- Custom Real CCP SDE NPC Wave Builder -->
+								<!-- Mode 2: Custom Multi-Wave Builder (Save to PostgreSQL) -->
 								<div x-show="waveMode === 'custom_npc'" class="rounded-xl border border-violet-400/30 bg-slate-950/70 p-3 space-y-2.5">
+									<!-- Wave Tabs (Wave 1, Wave 2, + Add Wave) -->
+									<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700/60">
+										<div class="flex flex-wrap items-center gap-1">
+											<template x-for="(w, wi) in customWaves" :key="'bw-' + wi">
+												<div class="inline-flex items-center">
+													<button
+														type="button"
+														@click="activeBuilderWaveIdx = wi"
+														:class="activeBuilderWaveIdx === wi ? 'border-emerald-400 bg-emerald-500/25 text-white' : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'"
+														class="rounded-md border px-2 py-0.5 text-[10.5px] font-mono font-bold cursor-pointer transition"
+														x-text="w.label + ' (' + w.npcs.reduce((a, b) => a + b.count, 0) + ')'"
+													></button>
+													<button
+														type="button"
+														x-show="customWaves.length > 1"
+														@click="removeBuilderWave(wi)"
+														class="ml-0.5 rounded px-1 text-[10px] text-slate-400 hover:text-rose-300 cursor-pointer"
+														title="Remove wave"
+													>×</button>
+												</div>
+											</template>
+											<button
+												type="button"
+												x-show="customWaves.length < 5"
+												@click="addBuilderWave()"
+												class="rounded-md border border-dashed border-sky-400/60 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-mono font-bold text-sky-200 hover:bg-sky-500/20 cursor-pointer transition"
+											>+ Add Wave</button>
+										</div>
+
+										<!-- Save Custom Multi-Wave Site to PostgreSQL -->
+										<div class="flex items-center gap-1.5">
+											<input
+												type="text"
+												x-model="customSiteName"
+												placeholder="Site Name (e.g. My Sansha Den)"
+												class="w-44 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+											/>
+											<button
+												type="button"
+												@click="saveCustomPVESite()"
+												:disabled="savingPVESite"
+												class="rounded-lg border border-emerald-400/55 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-100 hover:bg-emerald-500/35 cursor-pointer transition disabled:opacity-50 whitespace-nowrap"
+												x-text="savingPVESite ? 'Saving...' : 'Save Site'"
+											></button>
+										</div>
+									</div>
+
+									<!-- Faction Filter + NPC Search -->
 									<div class="flex flex-wrap items-center gap-1.5">
 										<template x-for="fac in [{k:'all',l:'All'},{k:'sansha',l:'Sansha'},{k:'guristas',l:'Guristas'},{k:'serpentis',l:'Serpentis'},{k:'angel',l:'Angel'},{k:'blood',l:'Blood Raiders'},{k:'triglavian',l:'Triglavian'}]" :key="'nf-' + fac.k">
 											<button
@@ -1028,7 +1089,7 @@ templ TacticalPage(data *service.TacticalViewData) {
 											x-model="npcSearchQuery"
 											@input.debounce.250ms="fetchNPCs()"
 											placeholder="Search real EVE NPC (e.g. Centum, Pith, Vedmak)..."
-											class="ml-auto min-w-[200px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
+											class="ml-auto min-w-[180px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
 										/>
 									</div>
 
@@ -1049,11 +1110,11 @@ templ TacticalPage(data *service.TacticalViewData) {
 										</template>
 									</div>
 
-									<!-- Selected Custom Wave Roster -->
+									<!-- Active Wave Roster -->
 									<div class="pt-2 border-t border-slate-700/60 flex flex-wrap items-center justify-between gap-2">
 										<div class="flex flex-wrap items-center gap-1.5">
-											<span x-show="customWaveNPCs.length === 0" class="text-[11px] text-slate-400">Click <strong>+ Add</strong> on any real Sansha, Guristas, Serpentis, Angel, or Triglavian NPC to build your wave.</span>
-											<template x-for="(cn, cidx) in customWaveNPCs" :key="'cn-' + cn.type_id">
+											<span x-show="!customWaves[activeBuilderWaveIdx] || customWaves[activeBuilderWaveIdx].npcs.length === 0" class="text-[11px] text-slate-400" x-text="'Click + Add to add NPCs to Wave ' + (activeBuilderWaveIdx + 1) + '.'"></span>
+											<template x-for="(cn, cidx) in (customWaves[activeBuilderWaveIdx] ? customWaves[activeBuilderWaveIdx].npcs : [])" :key="'cn-' + cn.type_id">
 												<div class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[10.5px] font-mono text-emerald-100">
 													<span class="font-bold" x-text="cn.count + '× ' + cn.name"></span>
 													<button type="button" @click="adjustCustomWaveNPC(cidx, -1)" class="rounded bg-slate-900/80 px-1 text-slate-300 hover:text-white cursor-pointer">−</button>
@@ -1063,10 +1124,9 @@ templ TacticalPage(data *service.TacticalViewData) {
 										</div>
 										<button
 											type="button"
-											x-show="customWaveNPCs.length > 0"
-											@click="customWaveNPCs = []; waveMode = 'preset'; runWaveSim()"
+											@click="customWaves = [{ wave_number: 1, label: 'Wave 1', npcs: [] }]; activeBuilderWaveIdx = 0"
 											class="text-[10.5px] font-mono text-rose-300 hover:text-rose-200 cursor-pointer"
-										>Clear Wave</button>
+										>Reset Builder</button>
 									</div>
 								</div>
 
@@ -1105,6 +1165,13 @@ templ TacticalPage(data *service.TacticalViewData) {
 											<span class="text-rose-300">● Wave Remaining</span>
 											<span class="text-amber-300">┄ Cap</span>
 										</div>
+									</div>
+
+									<!-- Per-Wave Clear Breakdown Badges -->
+									<div x-show="waveResult && waveResult.wave_breakdown && waveResult.wave_breakdown.length > 1" class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+										<template x-for="wb in (waveResult ? waveResult.wave_breakdown : [])" :key="'wb-' + wb.wave_number">
+											<span class="rounded-md border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-sky-200" x-text="wb.label + ': cleared ' + wb.cleared_at_sec + 's (' + wb.remaining_hp_pct + '% HP)'"></span>
+										</template>
 									</div>
 
 									<svg viewBox="0 0 560 148" class="w-full h-36" x-html="waveTimelineSVG()"></svg>

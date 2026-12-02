@@ -59,68 +59,115 @@ func (s *CopilotService) SimulateTacticalDuel(ctx context.Context, req domain.Du
 	return domain.SimulateDuelTimelineWithEnemy(pilotSim, enemySim, req), nil
 }
 
-// SimulateTacticalWave runs a multi-enemy PvE / Abyssal room wave simulation for a ShipFit.
-// When req.CustomNPCs is provided, it fetches each NPC's real CCP Dogma stats in parallel via ESI (cached in PostgreSQL).
+// SimulateTacticalWave runs a multi-enemy or chained multi-wave PvE / Abyssal simulation for a ShipFit.
+// Supports:
+//   - req.SiteKey: Curated built-in multi-wave EVE PvE sites (real CCP NPC TypeIDs)
+//   - req.CustomWaves: User-created or saved multi-wave sites (real CCP NPC TypeIDs)
+//   - req.CustomNPCs: Single-wave real CCP NPC list
+//
+// All NPC Dogma attributes (HP, Resists, DPS, EWAR, Bounty ISK) are loaded in parallel via ESI (cached in PostgreSQL).
 func (s *CopilotService) SimulateTacticalWave(ctx context.Context, req domain.WaveSimRequest) (*domain.WaveSimulationResult, error) {
 	sim, err := s.SimulateTacticalFit(ctx, req.Fit)
 	if err != nil {
 		return nil, err
 	}
-	if len(req.CustomNPCs) == 0 {
+
+	var (
+		siteName string
+		waves    []domain.PVESiteWave
+	)
+	if len(req.CustomWaves) > 0 {
+		siteName = "Custom Multi-Wave Site"
+		waves = req.CustomWaves
+	} else if strings.TrimSpace(req.SiteKey) != "" {
+		if site, ok := domain.LookupCuratedPVESite(req.SiteKey); ok {
+			siteName = site.Name
+			waves = site.Waves
+			if req.RangeKM <= 0 {
+				req.RangeKM = site.DefaultRangeKM
+			}
+		}
+	} else if len(req.CustomNPCs) > 0 {
+		siteName = fmt.Sprintf("Custom CCP SDE Wave (%d ship types)", len(req.CustomNPCs))
+		waves = []domain.PVESiteWave{{WaveNumber: 1, Label: "Wave 1", NPCs: req.CustomNPCs}}
+	}
+
+	if len(waves) == 0 {
 		return domain.SimulateWaveRoom(sim, req), nil
 	}
 
-	specs := make(map[int32]*domain.ItemSpecDetail, len(req.CustomNPCs))
+	// Collect all unique NPC TypeIDs across all waves and fetch their CCP Dogma stats in parallel (cached in PostgreSQL esi_cache)
+	specs := make(map[int32]*domain.ItemSpecDetail, 12)
 	if specProv, ok := s.market.(domain.ItemSpecProvider); ok && specProv != nil {
 		var (
-			wg  sync.WaitGroup
-			mu  sync.Mutex
-			sem = make(chan struct{}, 6)
+			wg   sync.WaitGroup
+			mu   sync.Mutex
+			sem  = make(chan struct{}, 6)
+			seen = make(map[int32]bool, 12)
 		)
-		seen := make(map[int32]bool, len(req.CustomNPCs))
-		for _, item := range req.CustomNPCs {
-			if item.TypeID <= 0 || seen[item.TypeID] {
-				continue
+		for _, w := range waves {
+			for _, item := range w.NPCs {
+				if item.TypeID <= 0 || seen[item.TypeID] {
+					continue
+				}
+				seen[item.TypeID] = true
+				wg.Add(1)
+				go func(id int32) {
+					defer wg.Done()
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-ctx.Done():
+						return
+					}
+					if sp, sErr := specProv.GetItemSpecs(ctx, id); sErr == nil && sp != nil {
+						mu.Lock()
+						specs[id] = sp
+						mu.Unlock()
+					}
+				}(item.TypeID)
 			}
-			seen[item.TypeID] = true
-			wg.Add(1)
-			go func(id int32) {
-				defer wg.Done()
-				select {
-				case sem <- struct{}{}:
-					defer func() { <-sem }()
-				case <-ctx.Done():
-					return
-				}
-				if sp, sErr := specProv.GetItemSpecs(ctx, id); sErr == nil && sp != nil {
-					mu.Lock()
-					specs[id] = sp
-					mu.Unlock()
-				}
-			}(item.TypeID)
 		}
 		wg.Wait()
 	}
 
-	customEnemies := make([]domain.WaveEnemySpec, 0, len(req.CustomNPCs))
+	resolvedWaves := make([][]domain.WaveEnemySpec, 0, len(waves))
+	waveLabels := make([]string, 0, len(waves))
 	totalBounty := 0.0
-	for _, item := range req.CustomNPCs {
-		cnt := item.Count
-		if cnt <= 0 {
-			cnt = 1
+	for wi, w := range waves {
+		if len(w.NPCs) == 0 {
+			continue
 		}
-		if cnt > 20 {
-			cnt = 20
+		batch := make([]domain.WaveEnemySpec, 0, len(w.NPCs))
+		for _, item := range w.NPCs {
+			cnt := item.Count
+			if cnt <= 0 {
+				cnt = 1
+			}
+			if cnt > 20 {
+				cnt = 20
+			}
+			sp := specs[item.TypeID]
+			if sp == nil {
+				sp = &domain.ItemSpecDetail{TypeID: item.TypeID, Name: item.Name}
+			}
+			enemySpec, bountyPerShip := domain.NPCSpecToWaveEnemy(sp, cnt)
+			batch = append(batch, enemySpec)
+			totalBounty += bountyPerShip * float64(cnt)
 		}
-		sp := specs[item.TypeID]
-		if sp == nil {
-			sp = &domain.ItemSpecDetail{TypeID: item.TypeID, Name: item.Name}
+		if len(batch) > 0 {
+			resolvedWaves = append(resolvedWaves, batch)
+			lbl := strings.TrimSpace(w.Label)
+			if lbl == "" {
+				lbl = fmt.Sprintf("Wave %d", wi+1)
+			}
+			waveLabels = append(waveLabels, lbl)
 		}
-		enemySpec, bountyPerShip := domain.NPCSpecToWaveEnemy(sp, cnt)
-		customEnemies = append(customEnemies, enemySpec)
-		totalBounty += bountyPerShip * float64(cnt)
 	}
-	return domain.SimulateWaveRoomWithCustomEnemies(sim, req, customEnemies, totalBounty), nil
+	if len(resolvedWaves) == 0 {
+		return domain.SimulateWaveRoom(sim, req), nil
+	}
+	return domain.SimulateMultiWaveSite(sim, req, siteName, waveLabels, resolvedWaves, totalBounty), nil
 }
 
 // SimulateTacticalGank runs a High-Sec CONCORD gank survival check for a ShipFit.

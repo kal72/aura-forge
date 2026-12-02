@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"aura-forge/internal/domain"
@@ -207,4 +208,91 @@ func (r *TacticalRepo) SaveAICache(ctx context.Context, feature, contextHash, mo
 		return fmt.Errorf("saving ai_tactical_cache: %w", err)
 	}
 	return nil
+}
+
+// ListCustomPVESites returns all user-saved custom multi-wave PvE sites ordered by most recently updated.
+func (r *TacticalRepo) ListCustomPVESites(ctx context.Context, userID int64, limit int) ([]domain.PVESiteRecord, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, user_id, name, faction, category, default_range_km, waves_json
+		FROM tactical_pve_sites
+		WHERE user_id = $1
+		ORDER BY updated_at DESC, id DESC
+		LIMIT $2
+	`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]domain.PVESiteRecord, 0, limit)
+	for rows.Next() {
+		var (
+			rec      domain.PVESiteRecord
+			wavesRaw []byte
+		)
+		if err := rows.Scan(&rec.ID, &rec.UserID, &rec.Name, &rec.Faction, &rec.Category, &rec.DefaultRangeKM, &wavesRaw); err != nil {
+			continue
+		}
+		rec.Key = fmt.Sprintf("custom-%d", rec.ID)
+		rec.IsBuiltIn = false
+		_ = json.Unmarshal(wavesRaw, &rec.Waves)
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// SaveCustomPVESite inserts or updates a user's custom multi-wave PvE site in PostgreSQL.
+func (r *TacticalRepo) SaveCustomPVESite(ctx context.Context, rec *domain.PVESiteRecord) (*domain.PVESiteRecord, error) {
+	if rec == nil {
+		return nil, fmt.Errorf("pve site record is nil")
+	}
+	wavesJSON, err := json.Marshal(rec.Waves)
+	if err != nil {
+		return nil, fmt.Errorf("marshal waves_json: %w", err)
+	}
+	if rec.DefaultRangeKM <= 0 {
+		rec.DefaultRangeKM = 18
+	}
+	if strings.TrimSpace(rec.Faction) == "" {
+		rec.Faction = "Custom"
+	}
+	if strings.TrimSpace(rec.Category) == "" {
+		rec.Category = "Custom"
+	}
+
+	if rec.ID > 0 {
+		var id int64
+		err = r.pool.QueryRow(ctx, `
+			UPDATE tactical_pve_sites
+			SET name = $1, faction = $2, category = $3, default_range_km = $4, waves_json = $5::jsonb, updated_at = NOW()
+			WHERE id = $6 AND user_id = $7
+			RETURNING id
+		`, rec.Name, rec.Faction, rec.Category, rec.DefaultRangeKM, string(wavesJSON), rec.ID, rec.UserID).Scan(&id)
+		if err == nil {
+			rec.ID = id
+			rec.Key = fmt.Sprintf("custom-%d", id)
+			return rec, nil
+		}
+	}
+
+	err = r.pool.QueryRow(ctx, `
+		INSERT INTO tactical_pve_sites (user_id, name, faction, category, default_range_km, waves_json)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+		RETURNING id
+	`, rec.UserID, rec.Name, rec.Faction, rec.Category, rec.DefaultRangeKM, string(wavesJSON)).Scan(&rec.ID)
+	if err != nil {
+		return nil, err
+	}
+	rec.Key = fmt.Sprintf("custom-%d", rec.ID)
+	rec.IsBuiltIn = false
+	return rec, nil
+}
+
+// DeleteCustomPVESite deletes a user-owned custom multi-wave PvE site by ID.
+func (r *TacticalRepo) DeleteCustomPVESite(ctx context.Context, id, userID int64) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM tactical_pve_sites WHERE id = $1 AND user_id = $2`, id, userID)
+	return err
 }

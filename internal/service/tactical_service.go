@@ -35,8 +35,16 @@ type TacticalViewData struct {
 	Factions      []domain.PvEFactionPreset      `json:"factions"`
 	DuelOpponents []domain.DuelOpponentPreset    `json:"duel_opponents"`
 	WaveScenarios []domain.WaveScenarioPreset    `json:"wave_scenarios"`
+	PVESites      []domain.PVESiteRecord         `json:"pve_sites"`
 	Presets       []TacticalPresetSummary        `json:"presets"`
 	SavedFittings []domain.TacticalFittingRecord `json:"saved_fittings"`
+}
+
+// PVESiteRepository is an optional TacticalRepository extension for user-saved custom multi-wave PvE sites.
+type PVESiteRepository interface {
+	ListCustomPVESites(ctx context.Context, userID int64, limit int) ([]domain.PVESiteRecord, error)
+	SaveCustomPVESite(ctx context.Context, rec *domain.PVESiteRecord) (*domain.PVESiteRecord, error)
+	DeleteCustomPVESite(ctx context.Context, id, userID int64) error
 }
 
 // BuiltInTacticalPresets returns curated starter doctrines ready to fly & explore on the Orbital Fitting Wheel.
@@ -192,12 +200,14 @@ func BuiltInTacticalPresets() []TacticalPresetSummary {
 func (s *CopilotService) GetTacticalViewData(ctx context.Context) *TacticalViewData {
 	mode := s.GetModeInfo(ctx)
 	hub := s.ActiveCatalogHub(ctx)
-	var saved []domain.TacticalFittingRecord
+	var (
+		saved []domain.TacticalFittingRecord
+		uid   int64
+	)
+	if mode.CurrentUser != nil {
+		uid = mode.CurrentUser.ID
+	}
 	if s.tacticalRepo != nil {
-		var uid int64
-		if mode.CurrentUser != nil {
-			uid = mode.CurrentUser.ID
-		}
 		if list, err := s.tacticalRepo.ListFittings(ctx, uid, 40); err == nil {
 			saved = list
 		}
@@ -208,9 +218,63 @@ func (s *CopilotService) GetTacticalViewData(ctx context.Context) *TacticalViewD
 		Factions:      domain.BuiltInPvEFactions(),
 		DuelOpponents: domain.BuiltInDuelOpponents(),
 		WaveScenarios: domain.BuiltInWaveScenarios(),
+		PVESites:      s.ListTacticalPVESites(ctx, uid),
 		Presets:       BuiltInTacticalPresets(),
 		SavedFittings: saved,
 	}
+}
+
+// ListTacticalPVESites returns the curated built-in multi-wave PvE sites followed by the user's saved custom sites.
+func (s *CopilotService) ListTacticalPVESites(ctx context.Context, userID int64) []domain.PVESiteRecord {
+	if userID <= 0 {
+		if m := s.GetModeInfo(ctx); m.CurrentUser != nil {
+			userID = m.CurrentUser.ID
+		}
+	}
+	out := domain.BuiltInCuratedPVESites()
+	if repo, ok := s.tacticalRepo.(PVESiteRepository); ok && repo != nil && userID > 0 {
+		if custom, err := repo.ListCustomPVESites(ctx, userID, 50); err == nil {
+			out = append(out, custom...)
+		}
+	}
+	return out
+}
+
+// SaveTacticalPVESite persists a user's custom multi-wave PvE site into PostgreSQL.
+func (s *CopilotService) SaveTacticalPVESite(ctx context.Context, rec domain.PVESiteRecord) (*domain.PVESiteRecord, error) {
+	var userID int64
+	if m := s.GetModeInfo(ctx); m.CurrentUser != nil {
+		userID = m.CurrentUser.ID
+	}
+	if userID <= 0 {
+		return nil, fmt.Errorf("sign in to save custom PvE sites")
+	}
+	rec.Name = strings.TrimSpace(rec.Name)
+	if rec.Name == "" {
+		return nil, fmt.Errorf("site name is required")
+	}
+	if len(rec.Waves) == 0 {
+		return nil, fmt.Errorf("at least one wave with NPCs is required")
+	}
+	rec.UserID = userID
+	repo, ok := s.tacticalRepo.(PVESiteRepository)
+	if !ok || repo == nil {
+		return nil, fmt.Errorf("PvE site storage unavailable")
+	}
+	return repo.SaveCustomPVESite(ctx, &rec)
+}
+
+// DeleteTacticalPVESite removes a user-owned custom PvE site from PostgreSQL.
+func (s *CopilotService) DeleteTacticalPVESite(ctx context.Context, id int64) error {
+	var userID int64
+	if m := s.GetModeInfo(ctx); m.CurrentUser != nil {
+		userID = m.CurrentUser.ID
+	}
+	repo, ok := s.tacticalRepo.(PVESiteRepository)
+	if !ok || repo == nil {
+		return fmt.Errorf("PvE site storage unavailable")
+	}
+	return repo.DeleteCustomPVESite(ctx, id, userID)
 }
 
 // TacticalNPCSearcher is an optional SDE store interface for searching imported CCP combat NPC entities.
