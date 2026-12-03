@@ -10,11 +10,8 @@ import (
 	"aura-forge/internal/service"
 )
 
-func pilotJobProgress(j domain.CharacterJob) (pct int, remainLabel string, isReady bool) {
+func pilotJobProgress(j domain.CharacterJob) (pct int, remainLabel string, state string) {
 	now := time.Now()
-	if j.Status == "ready" || (!j.EndDate.IsZero() && now.After(j.EndDate)) {
-		return 100, "READY TO DELIVER", true
-	}
 	total := j.EndDate.Sub(j.StartDate).Seconds()
 	elapsed := now.Sub(j.StartDate).Seconds()
 	if total > 0 && elapsed > 0 {
@@ -23,7 +20,16 @@ func pilotJobProgress(j domain.CharacterJob) (pct int, remainLabel string, isRea
 			pct = 99
 		}
 	}
+	if j.Status == "paused" {
+		return pct, "PAUSED", "paused"
+	}
+	if j.Status == "ready" || (j.Status == "active" && !j.EndDate.IsZero() && now.After(j.EndDate)) {
+		return 100, "READY TO DELIVER", "ready"
+	}
 	rem := j.EndDate.Sub(now)
+	if rem < 0 {
+		rem = 0
+	}
 	days := int(rem.Hours()) / 24
 	hours := int(rem.Hours()) % 24
 	mins := int(rem.Minutes()) % 60
@@ -34,7 +40,15 @@ func pilotJobProgress(j domain.CharacterJob) (pct int, remainLabel string, isRea
 	} else {
 		remainLabel = fmt.Sprintf("%dm left", mins)
 	}
-	return pct, remainLabel, false
+	return pct, remainLabel, "active"
+}
+
+func pilotJobIconURL(j domain.CharacterJob) string {
+	// ME Research (4), TE Research (3), and Copy (5) reference a Blueprint TypeID
+	if j.ActivityID == 3 || j.ActivityID == 4 || j.ActivityID == 5 {
+		return fmt.Sprintf("https://images.evetech.net/types/%d/bp?size=64", j.TypeID)
+	}
+	return EVEItemIconURL(j.TypeID, 64)
 }
 
 func pilotActivityBadge(activityID int) (string, string) {
@@ -49,6 +63,8 @@ func pilotActivityBadge(activityID int) (string, string) {
 		return "COPY", "border-cyan-400/45 bg-cyan-500/20 text-cyan-200"
 	case 8:
 		return "INVENT", "border-fuchsia-400/45 bg-fuchsia-500/20 text-fuchsia-200"
+	case 9, 11:
+		return "REACTION", "border-emerald-400/45 bg-emerald-500/20 text-emerald-200"
 	default:
 		return "JOB", "border-slate-600 bg-slate-800 text-slate-300"
 	}
@@ -355,13 +371,15 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 							class="w-64 rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-white placeholder-slate-500"
 						/>
 						if view.ActiveTab == "jobs" {
-							<select name="filter" class="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200">
+							<select name="filter" onchange="this.form.requestSubmit()" class="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200">
 								<option value="" selected?={ view.TypeFilter == "" }>All Activities</option>
+								<option value="READY" selected?={ view.TypeFilter == "READY" }>Ready to Deliver Only</option>
 								<option value="MFG" selected?={ view.TypeFilter == "MFG" }>Manufacturing Only</option>
 								<option value="RESEARCH" selected?={ view.TypeFilter == "RESEARCH" }>Research / Invention / Copy</option>
+								<option value="REACTION" selected?={ view.TypeFilter == "REACTION" }>Reactions Only</option>
 							</select>
 						} else if view.ActiveTab == "orders" {
-							<select name="filter" class="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200">
+							<select name="filter" onchange="this.form.requestSubmit()" class="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200">
 								<option value="" selected?={ view.TypeFilter == "" }>All Orders (BUY &amp; SELL)</option>
 								<option value="UNDERCUT" selected?={ view.TypeFilter == "UNDERCUT" }>Undercut Only</option>
 								<option value="SELL" selected?={ view.TypeFilter == "SELL" }>SELL Orders Only</option>
@@ -373,7 +391,7 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 								</span>
 							}
 						} else if view.ActiveTab == "blueprints" || view.ActiveTab == "corp_blueprints" {
-							<select name="filter" class="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200">
+							<select name="filter" onchange="this.form.requestSubmit()" class="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200">
 								<option value="" selected?={ view.TypeFilter == "" }>All Blueprints (BPO &amp; BPC)</option>
 								<option value="BPO" selected?={ view.TypeFilter == "BPO" }>Originals (BPO) Only</option>
 								<option value="BPC" selected?={ view.TypeFilter == "BPC" }>Copies (BPC) Only</option>
@@ -424,12 +442,21 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 						} else {
 							<div class="divide-y divide-slate-800/80">
 								for _, j := range view.Jobs {
-									{{ pct, remLabel, isReady := pilotJobProgress(j) }}
+									{{ pct, remLabel, jobState := pilotJobProgress(j) }}
 									{{ actTxt, actCls := pilotActivityBadge(j.ActivityID) }}
 									<div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-violet-500/5 transition">
 										<div class="flex items-center gap-3 min-w-0">
 											if j.TypeID > 0 {
-												<img src={ EVEItemIconURL(j.TypeID, 64) } alt={ j.TypeName } loading="lazy" class="h-9 w-9 shrink-0 rounded-lg border border-slate-700 bg-slate-900 p-0.5 object-contain" onerror="this.style.display='none'"/>
+												<img
+													src={ pilotJobIconURL(j) }
+													data-fb1={ fmt.Sprintf("https://images.evetech.net/types/%d/bp?size=64", j.TypeID) }
+													data-fb2={ fmt.Sprintf("https://images.evetech.net/types/%d/icon?size=64", j.TypeID) }
+													data-default={ eveDefaultItemIconDataURI() }
+													alt={ j.TypeName }
+													loading="lazy"
+													class="h-9 w-9 shrink-0 rounded-lg border border-slate-700 bg-slate-900 p-0.5 object-contain"
+													onerror="if(!this.dataset.step){this.dataset.step='1';this.src=this.dataset.fb1;}else if(this.dataset.step==='1'){this.dataset.step='2';this.src=this.dataset.fb2;}else{this.onerror=null;this.src=this.dataset.default;}"
+												/>
 											}
 											<div class="min-w-0">
 												<div class="flex items-center gap-2">
@@ -439,8 +466,10 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 												</div>
 												<div class="mt-2 flex items-center gap-2">
 													<div class="h-1.5 w-48 rounded-full bg-slate-800 overflow-hidden">
-														if isReady {
+														if jobState == "ready" {
 															<div class="h-full rounded-full bg-emerald-400" style="width: 100%"></div>
+														} else if jobState == "paused" {
+															<div class="h-full rounded-full bg-rose-400" style={ fmt.Sprintf("width: %d%%", pct) }></div>
 														} else {
 															<div class="h-full rounded-full bg-amber-400" style={ fmt.Sprintf("width: %d%%", pct) }></div>
 														}
@@ -450,8 +479,10 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 											</div>
 										</div>
 										<div class="text-right font-mono text-xs shrink-0">
-											if isReady {
+											if jobState == "ready" {
 												<span class="rounded border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200">READY TO DELIVER</span>
+											} else if jobState == "paused" {
+												<span class="rounded border border-rose-400/50 bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-rose-200">PAUSED (CHECK STRUCTURE)</span>
 											} else {
 												<div class="font-bold text-amber-200">{ remLabel }</div>
 												<div class="text-[10px] text-slate-400">Ends { j.EndDate.UTC().Format("Jan 02 15:04 UTC") }</div>

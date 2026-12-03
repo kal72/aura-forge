@@ -255,11 +255,24 @@ func (s *CopilotService) GetPilotHubView(ctx context.Context, activeTab, searchQ
 	case "jobs":
 		filtered := make([]domain.CharacterJob, 0, len(jobs))
 		for _, j := range jobs {
-			if tf == "MFG" && j.ActivityID != 1 {
-				continue
-			}
-			if tf == "RESEARCH" && j.ActivityID == 1 {
-				continue
+			isReady := j.Status == "ready" || (j.Status == "active" && !j.EndDate.IsZero() && j.EndDate.Before(now))
+			switch tf {
+			case "READY":
+				if !isReady {
+					continue
+				}
+			case "MFG":
+				if j.ActivityID != 1 {
+					continue
+				}
+			case "RESEARCH":
+				if j.ActivityID != 3 && j.ActivityID != 4 && j.ActivityID != 5 && j.ActivityID != 8 {
+					continue
+				}
+			case "REACTION":
+				if j.ActivityID != 9 && j.ActivityID != 11 {
+					continue
+				}
 			}
 			if qLower != "" && !strings.Contains(strings.ToLower(j.TypeName), qLower) {
 				continue
