@@ -638,7 +638,24 @@ func (s *CopilotService) SimulateTacticalFit(ctx context.Context, fit domain.Shi
 		sim.PilotSkillsActive = true
 		sim.PilotTotalSP = totalSP
 	}
+	if len(sim.MissingSkills) > 0 {
+		var catalog map[int32]domain.SDESkill
+		if skillRepo, ok := s.sde.(domain.SDESkillRepository); ok && skillRepo != nil {
+			if m, err := skillRepo.GetSDESkillsMap(ctx); err == nil {
+				catalog = m
+			}
+		}
+		sim.MissingTotalSP, sim.MissingTrainText = domain.EnrichMissingSkills(sim.MissingSkills, catalog)
+	}
 	return sim, nil
+}
+
+// SearchTacticalSkills returns published EVE Online skills with Dogma rank, attributes, and modifiers from PostgreSQL SDE.
+func (s *CopilotService) SearchTacticalSkills(ctx context.Context, query, group string, limit int) ([]domain.SDESkill, error) {
+	if skillRepo, ok := s.sde.(domain.SDESkillRepository); ok && skillRepo != nil {
+		return skillRepo.ListSDESkills(ctx, query, group, limit)
+	}
+	return []domain.SDESkill{}, nil
 }
 
 // TacticalFitComparison holds concurrent side-by-side simulation results for two ShipFits.

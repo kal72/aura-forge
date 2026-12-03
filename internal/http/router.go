@@ -75,6 +75,7 @@ func NewRouterWithAuth(svc *service.CopilotService, authSvc *service.AuthService
 			r.Get("/api/ships", h.HandleTacticalShips)
 			r.Get("/api/modules", h.HandleTacticalModules)
 			r.Get("/api/npcs", h.HandleTacticalNPCs)
+			r.Get("/api/skills", h.HandleTacticalSkills)
 			r.Get("/api/item-info", h.HandleTacticalItemInfo)
 			r.Post("/api/simulate", h.HandleTacticalSimulate)
 			r.Post("/api/import-eft", h.HandleTacticalImportEFT)

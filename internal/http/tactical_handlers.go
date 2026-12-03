@@ -334,3 +334,18 @@ func (h *Handlers) HandleTacticalItemInfo(w http.ResponseWriter, r *http.Request
 	}
 	h.writeJSON(w, http.StatusOK, res)
 }
+
+// HandleTacticalSkills returns searchable EVE Online skills with CCP SDE Dogma rank, attributes, and modifiers.
+func (h *Handlers) HandleTacticalSkills(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	group := strings.TrimSpace(r.URL.Query().Get("group"))
+	skills, err := h.svc.SearchTacticalSkills(r.Context(), q, group, 200)
+	if err != nil {
+		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{
+		"count":  len(skills),
+		"skills": skills,
+	})
+}

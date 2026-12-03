@@ -62,6 +62,9 @@ type MissingSkillGap struct {
 	SkillName     string      `json:"skill_name"`
 	RequiredLevel int         `json:"required_level"`
 	PilotLevel    int         `json:"pilot_level"`
+	Rank          int         `json:"rank,omitempty"`
+	NeededSP      int64       `json:"needed_sp,omitempty"`
+	EstTrainText  string      `json:"est_train_text,omitempty"`
 }
 
 // FitModuleSlot represents one module installed in a specific radial slot on the fitting wheel.

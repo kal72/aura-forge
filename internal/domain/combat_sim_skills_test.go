@@ -159,3 +159,45 @@ func TestComputeFitSimulation_CPUOutputMultiplicative(t *testing.T) {
 		t.Errorf("expected multiplicative CPU output ~%.2f, got %.2f", want, res.CPU.Total)
 	}
 }
+
+func TestComputeFitSimulation_PilotLivePerSkillID(t *testing.T) {
+	ship := &ItemSpecDetail{
+		TypeID: 626, Name: "Vexor", IsShip: true, Mass: 11_000_000,
+		Slots: SlotLayout{HighSlots: 4, MidSlots: 4, LowSlots: 5, RigSlots: 3},
+		Attributes: map[int32]float64{
+			48: 400, 11: 800, 263: 1000, 265: 1000, 9: 1000,
+			482: 1000, 55: 300000, 37: 200, 70: 0.5, 552: 120,
+			283: 75, 1271: 75, 76: 50000, 192: 6, 564: 250,
+		},
+	}
+	specs := map[int32]*ItemSpecDetail{
+		2185: {
+			TypeID: 2185, Name: "Hammerhead II", GroupName: "Combat Drone",
+			Attributes: map[int32]float64{1272: 10, 118: 32, 64: 1.92, 51: 4000},
+		},
+	}
+	fit := ShipFit{
+		ShipTypeID:   626,
+		SkillProfile: SkillProfilePilotLive,
+		Drones:       []FitDroneEntry{{TypeID: 2185, Name: "Hammerhead II", Quantity: 5, Active: true}},
+	}
+	// Pilot has CPU Management V (3426), Shield Management V (3419), Drones II (3436), Mechanics untrained (0)
+	liveSkills := map[int32]int{
+		3426: 5, // CPU Management V -> 400 * 1.25 = 500 tf
+		3419: 5, // Shield Management V -> 1000 * 1.25 = 1250 raw HP
+		3436: 2, // Drones II -> max 2 active drones (20 Mbit/s)
+	}
+	res := ComputeFitSimulationWithSkills(fit, ship, specs, "Jita IV-4", liveSkills)
+	if res.CPU.Total != 500 {
+		t.Errorf("expected exact CPU Management V = 500 tf, got %.2f", res.CPU.Total)
+	}
+	if res.Shield.RawHP != 1250 {
+		t.Errorf("expected exact Shield Management V = 1250 HP, got %.2f", res.Shield.RawHP)
+	}
+	if res.Structure.RawHP != 1000 {
+		t.Errorf("expected untrained Mechanics 0 = 1000 Structure HP, got %.2f", res.Structure.RawHP)
+	}
+	if res.Navigation.DroneBandwidthUsed != 20 {
+		t.Errorf("expected Drones II to cap active drones at 2 (20 Mbit/s), got %.0f", res.Navigation.DroneBandwidthUsed)
+	}
+}

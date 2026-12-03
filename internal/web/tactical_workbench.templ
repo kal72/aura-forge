@@ -1575,15 +1575,26 @@ templ TacticalPage(data *service.TacticalViewData) {
 
 							<!-- Skill Prerequisite Gap Alert (Live SSO or Selected Skill Profile) -->
 							<div x-show="sim && sim.missing_skills && sim.missing_skills.length > 0 && !traitsExpanded" class="mb-2 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3 py-2 text-[11px]">
-								<div class="flex items-center justify-between gap-2 mb-1">
-									<span class="font-bold text-rose-200" x-text="'Skill Prerequisites Missing (' + (sim && sim.missing_skills ? sim.missing_skills.length : 0) + ')'"></span>
+								<div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+									<div class="flex flex-wrap items-center gap-2">
+										<span class="font-bold text-rose-200" x-text="'Skill Prerequisites Missing (' + (sim && sim.missing_skills ? sim.missing_skills.length : 0) + ')'"></span>
+										<span
+											x-show="sim && sim.missing_train_text"
+											class="rounded border border-amber-400/40 bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-mono text-amber-200"
+											x-text="sim ? ('Train ~' + sim.missing_train_text + ' • ' + formatNum(sim.missing_total_sp || 0) + ' SP') : ''"
+										></span>
+									</div>
 									<button type="button" @click="runFlyToday()" class="rounded border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-500/30 cursor-pointer">
 										Adapt to Fly Today
 									</button>
 								</div>
 								<div class="flex flex-wrap gap-1 font-mono text-[10px]">
 									<template x-for="(sk, idx) in (sim && sim.missing_skills || []).slice(0, 6)" :key="'sk-' + idx">
-										<span class="rounded bg-slate-950/75 px-1.5 py-0.5 text-rose-100" x-text="sk.skill_name + ' Lv ' + sk.required_level + ' (You: ' + sk.pilot_level + ')'"></span>
+										<span
+											:title="'Rank ' + (sk.rank || 1) + '× • ' + formatNum(sk.needed_sp || 0) + ' SP needed'"
+											class="rounded bg-slate-950/75 px-1.5 py-0.5 text-rose-100"
+											x-text="sk.skill_name + ' Lv ' + sk.required_level + ' (You: ' + sk.pilot_level + ')' + (sk.est_train_text ? ' • ' + sk.est_train_text : '')"
+										></span>
 									</template>
 								</div>
 							</div>

@@ -272,6 +272,8 @@ type FitSimulationResult struct {
 	ReadinessGrade    string             `json:"readiness_grade"` // S | A | B | C | RISK
 	Findings          []ReadinessFinding `json:"findings"`
 	MissingSkills     []MissingSkillGap  `json:"missing_skills,omitempty"`
+	MissingTotalSP    int64              `json:"missing_total_sp,omitempty"`
+	MissingTrainText  string             `json:"missing_train_text,omitempty"`
 	LockedSlotKeys    []string           `json:"locked_slot_keys,omitempty"` // e.g. "high-0", "mid-2"
 	PilotSkillsActive bool               `json:"pilot_skills_active"`
 	PilotTotalSP      int64              `json:"pilot_total_sp,omitempty"`
@@ -372,25 +374,68 @@ func ComputeFitSimulationWithSkills(
 	}
 	hullTraits := parseShipHullTraitBonuses(shipSpec.Traits, skillLevel, liveSkillMap)
 
-	// Helper to read exact EVE skill level in Pilot Live mode (falls back to skillLevel for All 0..5)
+	// Helper to read exact EVE skill level in Pilot Live mode (0 if untrained; falls back to skillLevel for All 0..5)
 	getSkillLvl := func(skillID int32) float64 {
 		if len(liveSkillMap) > 0 {
-			if lv, ok := liveSkillMap[skillID]; ok {
-				return float64(lv)
-			}
+			return float64(liveSkillMap[skillID])
 		}
 		return skillLevel
 	}
-	cpuMgmtLvl := getSkillLvl(3426)      // CPU Management (+5%/lvl CPU output)
-	pgMgmtLvl := getSkillLvl(3413)       // Power Grid Management (+5%/lvl PG output)
-	weaponUpgLvl := getSkillLvl(3318)    // Weapon Upgrades (-5%/lvl weapon & damage mod CPU need)
+	getItemPrimarySkillLvl := func(sp *ItemSpecDetail) float64 {
+		if len(liveSkillMap) == 0 || sp == nil || len(sp.RequiredSkills) == 0 {
+			return skillLevel
+		}
+		return float64(liveSkillMap[sp.RequiredSkills[0].SkillTypeID])
+	}
+	cpuMgmtLvl := getSkillLvl(3426)       // CPU Management (+5%/lvl CPU output)
+	pgMgmtLvl := getSkillLvl(3413)        // Power Grid Management (+5%/lvl PG output)
+	weaponUpgLvl := getSkillLvl(3318)     // Weapon Upgrades (-5%/lvl weapon & damage mod CPU need)
 	advWeaponUpgLvl := getSkillLvl(11207) // Advanced Weapon Upgrades (-2%/lvl turret & launcher PG need)
-	elecUpgLvl := getSkillLvl(3432)      // Electronics Upgrades (-5%/lvl sensor/ewar/cloak CPU need)
-	engGridUpgLvl := getSkillLvl(3424)   // Energy Grid Upgrades (-5%/lvl cap/power mod CPU need)
-	shieldUpgLvl := getSkillLvl(3425)    // Shield Upgrades (-5%/lvl shield extender/recharger PG need)
+	elecUpgLvl := getSkillLvl(3432)       // Electronics Upgrades (-5%/lvl sensor/ewar/cloak CPU need)
+	engGridUpgLvl := getSkillLvl(3424)    // Energy Grid Upgrades (-5%/lvl cap/power mod CPU need)
+	shieldUpgLvl := getSkillLvl(3425)     // Shield Upgrades (-5%/lvl shield extender/recharger PG need)
 
-	// Base ship attributes with pilot skill scaling (CPU Management +5%/lvl, Power Grid Management +5%/lvl,
-	// Hull/Shield/Armor Management +5%/lvl, Capacitor Management +5%/lvl, Capacitor Systems Operation -5%/lvl)
+	shieldMgmtLvl := getSkillLvl(3419)  // Shield Management (+5%/lvl Shield HP)
+	shieldOpLvl := getSkillLvl(3416)    // Shield Operation (-5%/lvl Shield Recharge Time)
+	shieldCompLvl := getSkillLvl(21059) // Shield Compensation (-2%/lvl Shield Booster cap)
+	hullUpgLvl := getSkillLvl(3394)     // Hull Upgrades (+5%/lvl Armor HP)
+	mechanicsLvl := getSkillLvl(3392)   // Mechanics (+5%/lvl Structure HP)
+	repairSysLvl := getSkillLvl(3393)   // Repair Systems (-5%/lvl Armor Repairer cycle)
+	capMgmtLvl := getSkillLvl(3418)     // Capacitor Management (+5%/lvl Cap Capacity)
+	capSysOpLvl := getSkillLvl(3417)    // Capacitor Systems Operation (-5%/lvl Cap Recharge Time)
+
+	navLvl := getSkillLvl(3449)      // Navigation (+5%/lvl Max Velocity)
+	evasiveLvl := getSkillLvl(3453)  // Evasive Maneuvering (-5%/lvl Inertia)
+	accelCtrlLvl := getSkillLvl(3452) // Acceleration Control (+5%/lvl MWD/AB speed)
+	fuelConsLvl := getSkillLvl(3451) // Fuel Conservation (-10%/lvl AB cap)
+	hsmLvl := getSkillLvl(3454)      // High Speed Maneuvering (-5%/lvl MWD cap)
+
+	longRangeTgtLvl := getSkillLvl(3428) // Long Range Targeting (+5%/lvl Max Lock Range)
+	sigAnalysisLvl := getSkillLvl(3431)  // Signature Analysis (+5%/lvl Scan Res)
+	tgtMgmtLvl := getSkillLvl(3429)      // Target Management (+1 max locked target/lvl)
+	advTgtMgmtLvl := getSkillLvl(3430)   // Advanced Target Management (+1 max locked target/lvl)
+
+	gunneryLvl := getSkillLvl(3300)      // Gunnery (-2%/lvl turret cycle)
+	rapidFireLvl := getSkillLvl(3310)    // Rapid Firing (-4%/lvl turret cycle)
+	surgStrikeLvl := getSkillLvl(3312)   // Surgical Strike (+3%/lvl turret damage)
+	sharpshooterLvl := getSkillLvl(3311) // Sharpshooter (+5%/lvl optimal)
+	trajAnalysisLvl := getSkillLvl(3317) // Trajectory Analysis (+5%/lvl falloff)
+	motionPredLvl := getSkillLvl(3315)   // Motion Prediction (+5%/lvl tracking)
+	ctrlBurstsLvl := getSkillLvl(3316)   // Controlled Bursts (-5%/lvl turret cap)
+
+	mloLvl := getSkillLvl(3319)          // Missile Launcher Operation (-2%/lvl launcher cycle)
+	rapidLaunchLvl := getSkillLvl(21071) // Rapid Launch (-3%/lvl launcher cycle)
+	warheadUpgLvl := getSkillLvl(25719)  // Warhead Upgrades (+2%/lvl missile damage)
+	missileBombLvl := getSkillLvl(12441) // Missile Bombardment (+10%/lvl flight time)
+	missileProjLvl := getSkillLvl(12442) // Missile Projection (+10%/lvl velocity)
+	guidedPrecLvl := getSkillLvl(20312)  // Guided Missile Precision (-5%/lvl exp radius)
+	tgtNavPredLvl := getSkillLvl(20314)  // Target Navigation Prediction (+10%/lvl exp velocity)
+
+	dronesLvl := getSkillLvl(3436)     // Drones (max active drones 0..5)
+	droneIntLvl := getSkillLvl(3442)   // Drone Interfacing (+10%/lvl drone damage)
+	droneAvionLvl := getSkillLvl(3437) // Drone Avionics (+5km/lvl drone control range)
+
+	// Base ship attributes with exact pilot skill scaling
 	attrs := shipSpec.Attributes
 	baseCPU := attrs[48]
 	basePG := attrs[11]
@@ -401,23 +446,23 @@ func ComputeFitSimulationWithSkills(
 
 	shieldHP := attrs[263]
 	armorHP := attrs[265]
-	structHP := attrs[9] * (1.0 + 0.05*skillLevel) // Mechanics +5%/lvl
+	structHP := attrs[9] * (1.0 + 0.05*mechanicsLvl) // Mechanics +5%/lvl
 	if structHP <= 0 {
-		structHP = 500 * (1.0 + 0.05*skillLevel)
+		structHP = 500 * (1.0 + 0.05*mechanicsLvl)
 	}
 
-	capCapacity := attrs[482] * (1.0 + 0.05*skillLevel)
-	capRechargeMs := attrs[55] * (1.0 - 0.05*skillLevel)
+	capCapacity := attrs[482] * (1.0 + 0.05*capMgmtLvl)
+	capRechargeMs := attrs[55] * (1.0 - 0.05*capSysOpLvl)
 	if capRechargeMs <= 0 {
 		capRechargeMs = 150000
 	}
 
-	maxVelocity := attrs[37] * (1.0 + 0.05*skillLevel)
+	maxVelocity := attrs[37] * (1.0 + 0.05*navLvl)
 	warpSpeed := attrs[600]
 	if warpSpeed <= 0 {
 		warpSpeed = 3.0
 	}
-	inertia := attrs[70] * (1.0 - 0.05*skillLevel)
+	inertia := attrs[70] * (1.0 - 0.05*evasiveLvl)
 	if inertia <= 0 {
 		inertia = 1.0
 	}
@@ -634,7 +679,7 @@ func ComputeFitSimulationWithSkills(
 		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[6] > 0 && ma[73] > 0 && !isAncillaryShieldWithCharge {
 			cycleSec := ma[73] / 1000.0
 			if isArmorRepMod {
-				cycleSec *= math.Max(0.5, 1.0-0.05*skillLevel) // Repair Systems -5%/lvl cycle time
+				cycleSec *= math.Max(0.5, 1.0-0.05*repairSysLvl) // Repair Systems -5%/lvl cycle time
 			}
 			if cycleSec > 0 {
 				capNeedMult := 1.0
@@ -643,13 +688,13 @@ func ComputeFitSimulationWithSkills(
 				}
 				switch {
 				case isMWDMod:
-					capNeedMult *= math.Max(0.5, 1.0-0.05*skillLevel) // High Speed Maneuvering -5%/lvl
+					capNeedMult *= math.Max(0.5, 1.0-0.05*hsmLvl) // High Speed Maneuvering -5%/lvl
 				case isABMod:
-					capNeedMult *= math.Max(0.4, 1.0-0.10*skillLevel) // Fuel Conservation -10%/lvl
+					capNeedMult *= math.Max(0.4, 1.0-0.10*fuelConsLvl) // Fuel Conservation -10%/lvl
 				case isShieldBoosterMod:
-					capNeedMult *= math.Max(0.7, 1.0-0.02*skillLevel) // Shield Compensation -2%/lvl
+					capNeedMult *= math.Max(0.7, 1.0-0.02*shieldCompLvl) // Shield Compensation -2%/lvl
 				case isTurretCapMod:
-					capNeedMult *= math.Max(0.5, 1.0-0.05*skillLevel) * hullTraits.TurretCapMult // Controlled Bursts -5%/lvl + Hull trait
+					capNeedMult *= math.Max(0.5, 1.0-0.05*ctrlBurstsLvl) * hullTraits.TurretCapMult // Controlled Bursts -5%/lvl + Hull trait
 				}
 				modDrain := (ma[6] * capNeedMult) / cycleSec
 				activeCapDrain += modDrain
@@ -998,7 +1043,7 @@ func ComputeFitSimulationWithSkills(
 			shieldBoostHPs += (ma[68] * heatMult * hullTraits.ShieldBoostMult) / cycleSec
 		}
 		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[84] > 0 && ma[73] > 0 {
-			cycleSec := (ma[73] / 1000.0) * math.Max(0.5, 1.0-0.05*skillLevel)
+			cycleSec := (ma[73] / 1000.0) * math.Max(0.5, 1.0-0.05*repairSysLvl)
 			repAmount := ma[84]
 			// Ancillary Armor Repairer loaded with Nanite Repair Paste heals 3x per cycle
 			if strings.Contains(lowerName, "ancillary armor repairer") && mod.ChargeTypeID > 0 {
@@ -1069,7 +1114,11 @@ func ComputeFitSimulationWithSkills(
 					dmgTh += (baseVolley * 0.35) / cycleSec
 				}
 				// Base Missile Size Skill (+5%/lvl) x Warhead Upgrades (+2%/lvl) x Ship Hull Missile Damage trait
-				volley := baseVolley * (1.0 + 0.05*skillLevel) * (1.0 + 0.02*skillLevel) * hullTraits.MissileDmgMult * heatMult
+				missileSizeLvl := getItemPrimarySkillLvl(spec)
+				if loadedCharge != nil && len(loadedCharge.RequiredSkills) > 0 && len(liveSkillMap) > 0 {
+					missileSizeLvl = getItemPrimarySkillLvl(loadedCharge)
+				}
+				volley := baseVolley * (1.0 + 0.05*missileSizeLvl) * (1.0 + 0.02*warheadUpgLvl) * hullTraits.MissileDmgMult * heatMult
 				alphaVolley += volley
 				missileDPS += volley / cycleSec
 				alphaMissile += volley
@@ -1103,10 +1152,10 @@ func ComputeFitSimulationWithSkills(
 					rangeKM, expRad, expVel, drf = 30.0, 450.0, 56.0, 0.944
 				}
 				// Missile Bombardment (+10%/lvl flight time) & Missile Projection (+10%/lvl max velocity) x Hull trait
-				rangeKM *= (1.0 + 0.10*skillLevel) * (1.0 + 0.10*skillLevel) * hullTraits.MissileRangeMult
+				rangeKM *= (1.0 + 0.10*missileBombLvl) * (1.0 + 0.10*missileProjLvl) * hullTraits.MissileRangeMult
 				// Guided Missile Precision (-5%/lvl exp radius) & Target Navigation Prediction (+10%/lvl exp velocity)
-				expRad *= math.Max(0.5, 1.0-0.05*skillLevel)
-				expVel *= 1.0 + 0.10*skillLevel
+				expRad *= math.Max(0.5, 1.0-0.05*guidedPrecLvl)
+				expVel *= 1.0 + 0.10*tgtNavPredLvl
 				wDPS := volley / cycleSec
 				missileExpRadSum += expRad * wDPS
 				missileExpVelSum += expVel * wDPS
@@ -1142,14 +1191,15 @@ func ComputeFitSimulationWithSkills(
 					dmgKi += (baseCharge * dmgMult * 0.45) / cycleSec
 				}
 				// Base Turret Size Skill (+5%/lvl) x Surgical Strike (+3%/lvl) x Ship Hull Turret Damage trait
-				volley := baseCharge * dmgMult * (1.0 + 0.05*skillLevel) * (1.0 + 0.03*skillLevel) * hullTraits.TurretDmgMult * heatMult
+				turretSizeLvl := getItemPrimarySkillLvl(spec)
+				volley := baseCharge * dmgMult * (1.0 + 0.05*turretSizeLvl) * (1.0 + 0.03*surgStrikeLvl) * hullTraits.TurretDmgMult * heatMult
 				alphaVolley += volley
 				wDPS := volley / cycleSec
 				turretDPS += wDPS
 				alphaTurret += volley
 				// Sharpshooter (+5%/lvl Optimal Range) & Trajectory Analysis (+5%/lvl Falloff Range)
-				optKM := (ma[54] / 1000.0) * (1.0 + 0.05*skillLevel)
-				fallKM := (ma[158] / 1000.0) * (1.0 + 0.05*skillLevel)
+				optKM := (ma[54] / 1000.0) * (1.0 + 0.05*sharpshooterLvl)
+				fallKM := (ma[158] / 1000.0) * (1.0 + 0.05*trajAnalysisLvl)
 				// Official CCP Turret Unified Tracking Score (rad/s * 40,000 / optimalSigRadius) x Motion Prediction (+5%/lvl)
 				sigRes := ma[620]
 				if sigRes <= 0 {
@@ -1177,7 +1227,7 @@ func ComputeFitSimulationWithSkills(
 						tracking = 35.0
 					}
 				}
-				tracking *= 1.0 + 0.05*skillLevel
+				tracking *= 1.0 + 0.05*motionPredLvl
 				if loadedCharge != nil {
 					if loadedCharge.Attributes[120] > 0 {
 						optKM *= loadedCharge.Attributes[120]
@@ -1199,7 +1249,7 @@ func ComputeFitSimulationWithSkills(
 				}
 				// Track cap-consuming turrets (Energy/Hybrid) with Controlled Bursts (-5%/lvl) + Hull trait
 				if ma[6] > 0 && cycleSec > 0 {
-					capNeedMult := math.Max(0.5, 1.0-0.05*skillLevel) * hullTraits.TurretCapMult
+					capNeedMult := math.Max(0.5, 1.0-0.05*ctrlBurstsLvl) * hullTraits.TurretCapMult
 					if loadedCharge != nil && loadedCharge.Attributes[604] > 0 {
 						capNeedMult *= loadedCharge.Attributes[604]
 					}
@@ -1227,13 +1277,13 @@ func ComputeFitSimulationWithSkills(
 			}
 			switch {
 			case isMWDMod:
-				capNeed *= math.Max(0.5, 1.0-0.05*skillLevel)
+				capNeed *= math.Max(0.5, 1.0-0.05*hsmLvl)
 			case isABMod:
-				capNeed *= math.Max(0.4, 1.0-0.10*skillLevel)
+				capNeed *= math.Max(0.4, 1.0-0.10*fuelConsLvl)
 			case isShieldBoosterMod:
-				capNeed *= math.Max(0.7, 1.0-0.02*skillLevel)
+				capNeed *= math.Max(0.7, 1.0-0.02*shieldCompLvl)
 			case isArmorRepMod:
-				cycSec *= math.Max(0.5, 1.0-0.05*skillLevel)
+				cycSec *= math.Max(0.5, 1.0-0.05*repairSysLvl)
 			}
 			capDrain := 0.0
 			if capNeed > 0 && cycSec > 0 && !isAncillaryShieldWithCharge {
@@ -1392,11 +1442,11 @@ func ComputeFitSimulationWithSkills(
 
 	// Shield / Armor hit points (official order): (base + flat extenders/plates) x rig % (stacking penalized) x skill x hull trait
 	// Shield Management +5%/lvl, Hull Upgrades +5%/lvl (armor)
-	shieldHP = (shieldHP + shieldFlatHP) * applyStackedMultipliers(shieldPctMods) * (1.0 + 0.05*skillLevel) * hullTraits.ShieldHPMult
-	armorHP = (armorHP + armorFlatHP) * applyStackedMultipliers(armorPctMods) * (1.0 + 0.05*skillLevel) * hullTraits.ArmorHPMult
+	shieldHP = (shieldHP + shieldFlatHP) * applyStackedMultipliers(shieldPctMods) * (1.0 + 0.05*shieldMgmtLvl) * hullTraits.ShieldHPMult
+	armorHP = (armorHP + armorFlatHP) * applyStackedMultipliers(armorPctMods) * (1.0 + 0.05*hullUpgLvl) * hullTraits.ArmorHPMult
 
 	// Propulsion: velocity multiplier = 1 + speedFactor% x (1 + 5%/lvl Acceleration Control) x thrust / final ship mass
-	accelControlMult := 1.0 + 0.05*skillLevel
+	accelControlMult := 1.0 + 0.05*accelCtrlLvl
 	var scrammedSpeedMods []float64
 	for _, p := range propulsion {
 		bonus := (p.speedFactor / 100.0) * accelControlMult
@@ -1465,8 +1515,8 @@ func ComputeFitSimulationWithSkills(
 	// Gunnery (-2%/lvl) x Rapid Firing (-4%/lvl); Missile Launcher Operation (-2%/lvl) x Rapid Launch (-3%/lvl)
 	turretDmgAmp := applyStackedMultipliers(turretDmgMods)
 	missileDmgAmp := applyStackedMultipliers(missileDmgMods)
-	turretCycleSkill := math.Max(0.2, (1.0-0.02*skillLevel)*(1.0-0.04*skillLevel))
-	missileCycleSkill := math.Max(0.2, (1.0-0.02*skillLevel)*(1.0-0.03*skillLevel))
+	turretCycleSkill := math.Max(0.2, (1.0-0.02*gunneryLvl)*(1.0-0.04*rapidFireLvl))
+	missileCycleSkill := math.Max(0.2, (1.0-0.02*mloLvl)*(1.0-0.03*rapidLaunchLvl))
 	turretRofAmp := (applyStackedMultipliers(turretRofMods) / turretCycleSkill) * hullTraits.TurretRofMult
 	missileRofAmp := (applyStackedMultipliers(missileRofMods) / missileCycleSkill) * hullTraits.MissileRofMult
 	if hasImplant("dmg_3") {
@@ -1539,12 +1589,7 @@ func ComputeFitSimulationWithSkills(
 				}
 			}
 			// Official EVE Drones skill limits active drones to 1 per skill level (0..5)
-			maxDronesBySkill := int(math.Floor(skillLevel))
-			if len(liveSkillMap) > 0 {
-				if dl, ok := liveSkillMap[3436]; ok {
-					maxDronesBySkill = dl
-				}
-			}
+			maxDronesBySkill := int(math.Floor(dronesLvl))
 			if maxDronesBySkill < 0 {
 				maxDronesBySkill = 0
 			} else if maxDronesBySkill > 5 {
@@ -1556,7 +1601,7 @@ func ComputeFitSimulationWithSkills(
 			if activeCount > 0 {
 				droneBWUsed += unitBW * float64(activeCount)
 				// Drone Interfacing (+10%/lvl) x Ship Hull Drone Damage trait x Drone Damage Amplifiers (own stacking chain)
-				dTotal := unitDPS * float64(activeCount) * (1.0 + 0.10*skillLevel) * hullTraits.DroneDmgMult * applyStackedMultipliers(droneDmgMods)
+				dTotal := unitDPS * float64(activeCount) * (1.0 + 0.10*droneIntLvl) * hullTraits.DroneDmgMult * applyStackedMultipliers(droneDmgMods)
 				droneDPS += dTotal
 				if droneEMShare+droneExShare+droneKiShare+droneThShare > 0 {
 					dmgEM += dTotal * droneEMShare
@@ -1589,9 +1634,9 @@ func ComputeFitSimulationWithSkills(
 		armorEffMult = armorLayer.EHP / armorLayer.RawHP
 	}
 	// Passive shield peak regen = 2.5 * ShieldHP / (ShieldRechargeTime x Shield Operation -5%/lvl)
-	shieldRechargeSec := (attrs[479] / 1000.0) * math.Max(0.5, 1.0-0.05*skillLevel)
+	shieldRechargeSec := (attrs[479] / 1000.0) * math.Max(0.5, 1.0-0.05*shieldOpLvl)
 	if shieldRechargeSec <= 0 {
-		shieldRechargeSec = 625.0 * math.Max(0.5, 1.0-0.05*skillLevel)
+		shieldRechargeSec = 625.0 * math.Max(0.5, 1.0-0.05*shieldOpLvl)
 	}
 	passiveShieldHPs := (2.5 * shieldHP) / shieldRechargeSec
 	sustainedTankEHPs := (passiveShieldHPs+shieldBoostHPs)*shieldEffMult + armorRepHPs*armorEffMult
@@ -1652,7 +1697,7 @@ func ComputeFitSimulationWithSkills(
 		missileDRF = missileDRFSum / missileAppWeight
 	}
 	// Official EVE Drone Control Range: 20 km base + 5 km/lvl Drone Avionics + Drone Link Augmentors
-	droneRangeKM := 20.0 + 5.0*skillLevel + droneRangeBonusKM
+	droneRangeKM := 20.0 + 5.0*droneAvionLvl + droneRangeBonusKM
 
 	// Official CCP Targeting & Sensors Calculation
 	// Max Targeting Range: base attr 76 (m -> km) x Long Range Targeting (+5%/lvl) x stacking-penalized mods (capped at 300 km)
@@ -1660,19 +1705,21 @@ func ComputeFitSimulationWithSkills(
 	if baseTargetRangeKM <= 0 {
 		baseTargetRangeKM = 45.0
 	}
-	maxTargetRangeKM := baseTargetRangeKM * (1.0 + 0.05*skillLevel) * applyStackedMultipliers(targetRangeMods)
+	maxTargetRangeKM := baseTargetRangeKM * (1.0 + 0.05*longRangeTgtLvl) * applyStackedMultipliers(targetRangeMods)
 	if maxTargetRangeKM > 300.0 {
 		maxTargetRangeKM = 300.0
 	}
 
-	// Max Locked Targets: min(ship attr 192 + flat mods, pilot Target Management cap)
+	// Max Locked Targets: min(ship attr 192 + flat mods, pilot Target Management + Advanced Target Management cap)
 	shipMaxLocked := int(math.Round(attrs[192]))
 	if shipMaxLocked <= 0 {
 		shipMaxLocked = 6
 	}
 	shipMaxLocked += lockedTargetFlat
-	pilotMaxLocked := 2 + int(math.Floor(skillLevel))
-	if skillLevel >= 5.0 {
+	pilotMaxLocked := 2 + int(math.Floor(tgtMgmtLvl))
+	if len(liveSkillMap) > 0 {
+		pilotMaxLocked += int(math.Floor(advTgtMgmtLvl))
+	} else if skillLevel >= 5.0 {
 		pilotMaxLocked = 10 // Target Management V + Advanced Target Management III+
 	}
 	maxLockedTargets := shipMaxLocked
@@ -1688,7 +1735,7 @@ func ComputeFitSimulationWithSkills(
 	if baseScanResMM <= 0 {
 		baseScanResMM = 300.0
 	}
-	scanResMM := baseScanResMM * (1.0 + 0.05*skillLevel) * applyStackedMultipliers(scanResMods)
+	scanResMM := baseScanResMM * (1.0 + 0.05*sigAnalysisLvl) * applyStackedMultipliers(scanResMods)
 	if strings.EqualFold(strings.TrimSpace(fit.AbyssalWeather), "exotic") {
 		scanResMM *= 1.50
 	}
