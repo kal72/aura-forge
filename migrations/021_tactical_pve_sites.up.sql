@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS tactical_pve_sites (
     name TEXT NOT NULL,
     faction TEXT NOT NULL DEFAULT 'Custom',
     category TEXT NOT NULL DEFAULT 'Custom',
-    default_range_km DOUBLE PRECISION NOT NULL DEFAULT 18,
+    default_range_km NUMERIC(10, 2) NOT NULL DEFAULT 18,
     waves_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
