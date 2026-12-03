@@ -145,8 +145,9 @@ type CapacitorStats struct {
 	RechargeSeconds float64 `json:"recharge_seconds"`
 	PeakRechargeGJs float64 `json:"peak_recharge_gjs"`
 	ActiveDrainGJs  float64 `json:"active_drain_gjs"`
-	PropDrainGJs    float64 `json:"prop_drain_gjs"` // Exact GJ/s drained by active propulsion (MWD/AB)
-	RepDrainGJs     float64 `json:"rep_drain_gjs"`  // Exact GJ/s drained by active Shield Booster / Armor Repairer
+	PropDrainGJs    float64 `json:"prop_drain_gjs"`   // Exact GJ/s drained by active propulsion (MWD/AB)
+	RepDrainGJs     float64 `json:"rep_drain_gjs"`    // Exact GJ/s drained by active Shield Booster / Armor Repairer
+	WeaponDrainGJs  float64 `json:"weapon_drain_gjs"` // Exact GJ/s drained by cap-using turrets (Energy/Hybrid)
 	DeltaGJs        float64 `json:"delta_gjs"`
 	Stable          bool    `json:"stable"`
 	StablePercent   float64 `json:"stable_percent"`
@@ -216,6 +217,30 @@ type RangeCurvePoint struct {
 	AppliedDPS float64 `json:"applied_dps"`
 }
 
+// LiveModuleSpec describes one fitted active module for the 60 fps Live Sandbox EVE icon rack.
+type LiveModuleSpec struct {
+	ID           string     `json:"id"`
+	SlotKind     string     `json:"slot_kind"`
+	SlotIndex    int        `json:"slot_index"`
+	TypeID       int32      `json:"type_id"`
+	Name         string     `json:"name"`
+	Category     string     `json:"category"` // prop_mwd | prop_ab | shield_rep | armor_rep | shield_hardener | armor_hardener | web | cap_booster | utility
+	CapDrainGJs  float64    `json:"cap_drain_gjs"`
+	CapNeedGJ    float64    `json:"cap_need_gj"`
+	CycleSec     float64    `json:"cycle_sec"`
+	UsesCharges  bool       `json:"uses_charges"`
+	MaxCharges   int        `json:"max_charges"`
+	ChargeName   string     `json:"charge_name,omitempty"`
+	CapInjectGJ  float64    `json:"cap_inject_gj,omitempty"`
+	ShieldRepHPs float64    `json:"shield_rep_hps,omitempty"`
+	ArmorRepHPs  float64    `json:"armor_rep_hps,omitempty"`
+	WebFactor    float64    `json:"web_factor,omitempty"`
+	WebRangeKM   float64    `json:"web_range_km,omitempty"`
+	ShieldResBon [4]float64 `json:"shield_res_bon,omitempty"` // [EM, Th, Ki, Ex] bonus fractions
+	ArmorResBon  [4]float64 `json:"armor_res_bon,omitempty"`  // [EM, Th, Ki, Ex] bonus fractions
+	StartsActive bool       `json:"starts_active"`
+}
+
 // FitSimulationResult is the complete deterministic calculation output rendered in the Tactical HUD.
 type FitSimulationResult struct {
 	Fit               ShipFit            `json:"fit"`
@@ -229,6 +254,9 @@ type FitSimulationResult struct {
 	Shield            DefenseLayerStats  `json:"shield"`
 	Armor             DefenseLayerStats  `json:"armor"`
 	Structure         DefenseLayerStats  `json:"structure"`
+	BaseShieldResists ResistanceProfile  `json:"base_shield_resists"` // Shield resists without active cap-draining hardeners
+	BaseArmorResists  ResistanceProfile  `json:"base_armor_resists"`  // Armor resists without active cap-draining hardeners
+	LiveModules       []LiveModuleSpec   `json:"live_modules,omitempty"`
 	TotalRawHP           float64            `json:"total_raw_hp"`
 	TotalEHP             float64            `json:"total_ehp"`
 	SustainedTankEHPs    float64            `json:"sustained_tank_ehps"`
@@ -438,36 +466,42 @@ func ComputeFitSimulationWithSkills(
 	)
 
 	var (
-		cpuUsed, pgUsed, calibUsed   float64
-		turretsUsed, launchersUsed   int
-		activeCapDrain               float64
-		propCapDrain                 float64
-		repCapDrain                  float64
-		capInjectionGJs              float64
-		shieldBoostHPs               float64
-		armorRepHPs                  float64
-		turretDPS, missileDPS        float64
-		alphaVolley                  float64
-		alphaTurret, alphaMissile    float64
-		bestOptimalKM                float64
-		bestFalloffKM                float64
-		turretTrackingSum            float64
-		turretTrackingWeight         float64
-		missileExpRadSum             float64
-		missileExpVelSum             float64
-		missileDRFSum                float64
-		missileAppWeight             float64
-		droneRangeBonusKM            float64
-		hasPilotWeb                  bool
-		pilotWebFactor               float64
-		pilotWebRangeKM              float64
-		hasActiveMWD                 bool
-		mwdSigBloomM                 float64
-		dmgEM, dmgTh, dmgKi, dmgEx   float64
-		modulesCostISK               float64
-		cpuBonusPct, pgBonusPct      float64
-		dcApplied                    bool
+		cpuUsed, pgUsed, calibUsed     float64
+		turretsUsed, launchersUsed     int
+		activeCapDrain                 float64
+		propCapDrain                   float64
+		repCapDrain                    float64
+		weaponCapDrain                 float64
+		capInjectionGJs                float64
+		shieldBoostHPs                 float64
+		armorRepHPs                    float64
+		turretDPS, missileDPS          float64
+		alphaVolley                    float64
+		alphaTurret, alphaMissile      float64
+		bestOptimalKM                  float64
+		bestFalloffKM                  float64
+		turretTrackingSum              float64
+		turretTrackingWeight           float64
+		missileExpRadSum               float64
+		missileExpVelSum               float64
+		missileDRFSum                  float64
+		missileAppWeight               float64
+		droneRangeBonusKM              float64
+		hasPilotWeb                    bool
+		pilotWebFactor                 float64
+		pilotWebRangeKM                float64
+		hasActiveMWD                   bool
+		mwdSigBloomM                   float64
+		dmgEM, dmgTh, dmgKi, dmgEx     float64
+		modulesCostISK                 float64
+		cpuBonusPct, pgBonusPct        float64
+		dcApplied                      bool
+		passiveShieldResistMods        [4][]float64
+		passiveArmorResistMods         [4][]float64
+		liveModules                    []LiveModuleSpec
 	)
+	baseShieldRes := shieldRes
+	baseArmorRes := armorRes
 
 	for _, mod := range fit.Modules {
 		if mod.TypeID <= 0 {
@@ -738,6 +772,15 @@ func ComputeFitSimulationWithSkills(
 		}
 
 		// Damage Control special check (unpenalized hull/shield/armor resist boost)
+		isActiveHardener := (ma[6] > 0 || strings.Contains(lowerName, "hardener")) &&
+			!strings.Contains(lowerName, "damage control") &&
+			!strings.Contains(lowerName, "energized") &&
+			!strings.Contains(lowerName, "coating") &&
+			!strings.Contains(lowerName, "amplifier") &&
+			mod.SlotKind != SlotRig
+		var modShieldResBon [4]float64
+		var modArmorResBon [4]float64
+
 		if strings.Contains(lowerName, "damage control") && !dcApplied {
 			dcApplied = true
 			// Official Damage Control II values: Shield +15%, Armor +15%, Hull +60% (data-driven when attrs exist)
@@ -756,46 +799,74 @@ func ComputeFitSimulationWithSkills(
 			for i := 0; i < 4; i++ {
 				shieldRes[i] *= (1.0 - sB/100.0)
 				armorRes[i] *= (1.0 - aB/100.0)
+				baseShieldRes[i] *= (1.0 - sB/100.0)
+				baseArmorRes[i] *= (1.0 - aB/100.0)
 				structRes[i] *= (1.0 - hB/100.0)
 			}
 		} else {
 			// Standard Shield & Armor Resistance Hardeners / Amplifiers / Rigs
 			// EVE stores resist bonuses as negative percentages (e.g. -30 = +30% resist)
+			addShieldRes := func(idx int, val float64) {
+				if val <= 0 {
+					return
+				}
+				shieldResistMods[idx] = append(shieldResistMods[idx], val)
+				if isActiveHardener {
+					if val > modShieldResBon[idx] {
+						modShieldResBon[idx] = val
+					}
+				} else {
+					passiveShieldResistMods[idx] = append(passiveShieldResistMods[idx], val)
+				}
+			}
+			addArmorRes := func(idx int, val float64) {
+				if val <= 0 {
+					return
+				}
+				armorResistMods[idx] = append(armorResistMods[idx], val)
+				if isActiveHardener {
+					if val > modArmorResBon[idx] {
+						modArmorResBon[idx] = val
+					}
+				} else {
+					passiveArmorResistMods[idx] = append(passiveArmorResistMods[idx], val)
+				}
+			}
+
 			sAttrs := [4]int32{984, 987, 986, 985}
 			if ma[984] < 0 || ma[985] < 0 || ma[986] < 0 || ma[987] < 0 {
 				// Generic resist attributes
 				for i, aid := range sAttrs {
 					if ma[aid] < 0 {
-						shieldResistMods[i] = append(shieldResistMods[i], math.Abs(ma[aid])/100.0*heatMult)
+						addShieldRes(i, math.Abs(ma[aid])/100.0*heatMult)
 					}
 				}
 			}
 			// Explicit Shield Resist Bonus attrs: EM 984 / 455, Th 458, Ki 457, Ex 456
-			// Explicit Shield/Armor Hardener attrs: EM 271/267 or bonus 984..991
 			if v := firstNegAbs(ma, 455, 988); v > 0 {
-				shieldResistMods[0] = append(shieldResistMods[0], v/100.0*heatMult)
+				addShieldRes(0, v/100.0*heatMult)
 			}
 			if v := firstNegAbs(ma, 458, 991); v > 0 {
-				shieldResistMods[1] = append(shieldResistMods[1], v/100.0*heatMult)
+				addShieldRes(1, v/100.0*heatMult)
 			}
 			if v := firstNegAbs(ma, 457, 990); v > 0 {
-				shieldResistMods[2] = append(shieldResistMods[2], v/100.0*heatMult)
+				addShieldRes(2, v/100.0*heatMult)
 			}
 			if v := firstNegAbs(ma, 456, 989); v > 0 {
-				shieldResistMods[3] = append(shieldResistMods[3], v/100.0*heatMult)
+				addShieldRes(3, v/100.0*heatMult)
 			}
 			// Armor Resist Bonus attrs: EM 992/450, Th 995/453, Ki 994/452, Ex 993/451
 			if v := firstNegAbs(ma, 992, 450); v > 0 {
-				armorResistMods[0] = append(armorResistMods[0], v/100.0*heatMult)
+				addArmorRes(0, v/100.0*heatMult)
 			}
 			if v := firstNegAbs(ma, 995, 453); v > 0 {
-				armorResistMods[1] = append(armorResistMods[1], v/100.0*heatMult)
+				addArmorRes(1, v/100.0*heatMult)
 			}
 			if v := firstNegAbs(ma, 994, 452); v > 0 {
-				armorResistMods[2] = append(armorResistMods[2], v/100.0*heatMult)
+				addArmorRes(2, v/100.0*heatMult)
 			}
 			if v := firstNegAbs(ma, 993, 451); v > 0 {
-				armorResistMods[3] = append(armorResistMods[3], v/100.0*heatMult)
+				addArmorRes(3, v/100.0*heatMult)
 			}
 			// Multispectrum Shield Hardener / Energized Adaptive Nano Membrane fallback by name
 			if strings.Contains(lowerName, "multispectrum shield hardener") {
@@ -804,7 +875,9 @@ func ComputeFitSimulationWithSkills(
 					b = 0.30 * heatMult
 				}
 				for i := 0; i < 4; i++ {
-					shieldResistMods[i] = append(shieldResistMods[i], b)
+					if modShieldResBon[i] == 0 {
+						addShieldRes(i, b)
+					}
 				}
 			} else if strings.Contains(lowerName, "multispectrum energized membrane") || strings.Contains(lowerName, "energized adaptive nano") {
 				b := 0.16
@@ -812,7 +885,7 @@ func ComputeFitSimulationWithSkills(
 					b = 0.20
 				}
 				for i := 0; i < 4; i++ {
-					armorResistMods[i] = append(armorResistMods[i], b)
+					addArmorRes(i, b)
 				}
 			}
 		}
@@ -1022,6 +1095,157 @@ func ComputeFitSimulationWithSkills(
 				if fallKM > bestFalloffKM {
 					bestFalloffKM = fallKM
 				}
+				// Track cap-consuming turrets (Energy/Hybrid) so Live Sandbox stops them on cap-out
+				if ma[6] > 0 && cycleSec > 0 {
+					capNeedMult := 1.0
+					if loadedCharge != nil && loadedCharge.Attributes[604] > 0 {
+						capNeedMult = loadedCharge.Attributes[604]
+					}
+					weaponCapDrain += (ma[6] * capNeedMult) / cycleSec
+				}
+			}
+		}
+
+		// Register fitted active non-weapon modules for the Live Sandbox EVE Module Icon Rack
+		if mod.SlotKind != SlotRig && !strings.Contains(lowerName, "launcher") &&
+			!strings.Contains(lowerName, "blaster") && !strings.Contains(lowerName, "railgun") &&
+			!strings.Contains(lowerName, "beam laser") && !strings.Contains(lowerName, "pulse laser") &&
+			!strings.Contains(lowerName, "autocannon") && !strings.Contains(lowerName, "artillery") &&
+			!strings.Contains(lowerName, "disintegrator") && !strings.Contains(lowerName, "vorton") {
+			cycSec := ma[73] / 1000.0
+			if cycSec <= 0 {
+				cycSec = ma[51] / 1000.0
+			}
+			if cycSec <= 0 {
+				cycSec = 10.0
+			}
+			capNeed := ma[6]
+			if loadedCharge != nil && loadedCharge.Attributes[604] > 0 {
+				capNeed *= loadedCharge.Attributes[604]
+			}
+			capDrain := 0.0
+			if capNeed > 0 && cycSec > 0 && !isAncillaryShieldWithCharge {
+				capDrain = capNeed / cycSec
+			}
+			hasShieldRes := modShieldResBon[0] > 0 || modShieldResBon[1] > 0 || modShieldResBon[2] > 0 || modShieldResBon[3] > 0
+			hasArmorRes := modArmorResBon[0] > 0 || modArmorResBon[1] > 0 || modArmorResBon[2] > 0 || modArmorResBon[3] > 0
+
+			cat := ""
+			usesCharges := false
+			maxCharges := 0
+			capInject := 0.0
+			sRepHPs := 0.0
+			aRepHPs := 0.0
+			wFactor := 0.0
+			wRange := 0.0
+
+			switch {
+			case strings.Contains(lowerName, "microwarpdrive"):
+				cat = "prop_mwd"
+			case strings.Contains(lowerName, "afterburner"):
+				cat = "prop_ab"
+			case strings.Contains(lowerName, "capacitor booster"):
+				cat = "cap_booster"
+				usesCharges = true
+				if loadedCharge != nil {
+					capInject = loadedCharge.Attributes[67]
+					if spec.Capacity > 0 && loadedCharge.Volume > 0 {
+						maxCharges = int(math.Floor(spec.Capacity / loadedCharge.Volume))
+					}
+				}
+				if capInject <= 0 && mod.ChargeName != "" {
+					capInject = parseCapBoosterChargeGJ(mod.ChargeName)
+				}
+				if capInject <= 0 {
+					capInject = 400
+				}
+				if maxCharges <= 0 {
+					maxCharges = 8
+				}
+			case ma[68] > 0 || strings.Contains(lowerName, "shield booster"):
+				cat = "shield_rep"
+				if ma[68] > 0 && cycSec > 0 {
+					sRepHPs = (ma[68] * heatMult) / cycSec
+				}
+				if strings.Contains(lowerName, "ancillary shield booster") && isAncillaryShieldWithCharge {
+					usesCharges = true
+					if spec.Capacity > 0 && loadedCharge != nil && loadedCharge.Volume > 0 {
+						maxCharges = int(math.Floor(spec.Capacity / loadedCharge.Volume))
+					}
+					if maxCharges <= 0 {
+						maxCharges = 9
+					}
+					capNeed = 0
+					capDrain = 0
+				}
+			case ma[84] > 0 || strings.Contains(lowerName, "armor repairer"):
+				cat = "armor_rep"
+				if ma[84] > 0 && cycSec > 0 {
+					repAmt := ma[84]
+					if strings.Contains(lowerName, "ancillary armor repairer") && mod.ChargeTypeID > 0 {
+						repAmt *= 3.0
+					}
+					aRepHPs = (repAmt * heatMult) / cycSec
+				}
+				if strings.Contains(lowerName, "ancillary armor repairer") && mod.ChargeTypeID > 0 {
+					usesCharges = true
+					maxCharges = 8
+				}
+			case hasShieldRes || (isActiveHardener && strings.Contains(lowerName, "shield")):
+				cat = "shield_hardener"
+				if capNeed <= 0 {
+					capNeed = 20.0
+					cycSec = 10.0
+					capDrain = 2.0
+				}
+			case hasArmorRes || (isActiveHardener && strings.Contains(lowerName, "armor")):
+				cat = "armor_hardener"
+				if capNeed <= 0 {
+					capNeed = 20.0
+					cycSec = 10.0
+					capDrain = 2.0
+				}
+			case strings.Contains(lowerName, "webifier"):
+				cat = "web"
+				wf := math.Abs(ma[20]) / 100.0
+				if wf <= 0 || wf >= 0.95 {
+					wf = 0.55
+					if spec.TechLevel >= 2 {
+						wf = 0.60
+					}
+				}
+				wFactor = wf
+				wRange = ma[54] / 1000.0
+				if wRange <= 0 {
+					wRange = 10.0
+				}
+			case capNeed > 0 && ma[73] > 0:
+				cat = "utility"
+			}
+
+			if cat != "" {
+				liveModules = append(liveModules, LiveModuleSpec{
+					ID:           fmt.Sprintf("%s-%d", mod.SlotKind, mod.SlotIndex),
+					SlotKind:     string(mod.SlotKind),
+					SlotIndex:    mod.SlotIndex,
+					TypeID:       mod.TypeID,
+					Name:         spec.Name,
+					Category:     cat,
+					CapDrainGJs:  math.Round(capDrain*100) / 100,
+					CapNeedGJ:    math.Round(capNeed*10) / 10,
+					CycleSec:     math.Round(cycSec*10) / 10,
+					UsesCharges:  usesCharges,
+					MaxCharges:   maxCharges,
+					ChargeName:   mod.ChargeName,
+					CapInjectGJ:  math.Round(capInject),
+					ShieldRepHPs: math.Round(sRepHPs*10) / 10,
+					ArmorRepHPs:  math.Round(aRepHPs*10) / 10,
+					WebFactor:    math.Round(wFactor*100) / 100,
+					WebRangeKM:   math.Round(wRange*10) / 10,
+					ShieldResBon: modShieldResBon,
+					ArmorResBon:  modArmorResBon,
+					StartsActive: mod.State == ModuleActive || mod.State == ModuleOverheated,
+				})
 			}
 		}
 	}
@@ -1072,10 +1296,12 @@ func ComputeFitSimulationWithSkills(
 		}
 	}
 
-	// Apply official EVE Stacking Penalty to resistances
+	// Apply official EVE Stacking Penalty to resistances (full + passive-only baseline for Live Sandbox hardener toggle/cap-out)
 	for i := 0; i < 4; i++ {
 		shieldRes[i] = applyStackedResistances(shieldRes[i], shieldResistMods[i])
 		armorRes[i] = applyStackedResistances(armorRes[i], armorResistMods[i])
+		baseShieldRes[i] = applyStackedResistances(baseShieldRes[i], passiveShieldResistMods[i])
+		baseArmorRes[i] = applyStackedResistances(baseArmorRes[i], passiveArmorResistMods[i])
 	}
 
 	// Apply official Abyssal Deadspace Weather environmental modifiers
@@ -1084,20 +1310,28 @@ func ComputeFitSimulationWithSkills(
 		// -50% EM Resistance, +50% Capacitor Recharge Speed
 		shieldRes[0] = clampResonance(shieldRes[0] * 1.50)
 		armorRes[0] = clampResonance(armorRes[0] * 1.50)
+		baseShieldRes[0] = clampResonance(baseShieldRes[0] * 1.50)
+		baseArmorRes[0] = clampResonance(baseArmorRes[0] * 1.50)
 		capRechargeMs *= 0.50
 	case "exotic":
 		// -50% Kinetic Resistance
 		shieldRes[2] = clampResonance(shieldRes[2] * 1.50)
 		armorRes[2] = clampResonance(armorRes[2] * 1.50)
+		baseShieldRes[2] = clampResonance(baseShieldRes[2] * 1.50)
+		baseArmorRes[2] = clampResonance(baseArmorRes[2] * 1.50)
 	case "firestorm":
 		// -50% Thermal Resistance, +50% Armor Hit Points
 		shieldRes[1] = clampResonance(shieldRes[1] * 1.50)
 		armorRes[1] = clampResonance(armorRes[1] * 1.50)
+		baseShieldRes[1] = clampResonance(baseShieldRes[1] * 1.50)
+		baseArmorRes[1] = clampResonance(baseArmorRes[1] * 1.50)
 		armorHP *= 1.50
 	case "gamma":
 		// -50% Explosive Resistance, +50% Shield Hit Points
 		shieldRes[3] = clampResonance(shieldRes[3] * 1.50)
 		armorRes[3] = clampResonance(armorRes[3] * 1.50)
+		baseShieldRes[3] = clampResonance(baseShieldRes[3] * 1.50)
+		baseArmorRes[3] = clampResonance(baseArmorRes[3] * 1.50)
 		shieldHP *= 1.50
 	case "dark":
 		// -50% Turret Range, +50% Maximum Velocity
@@ -1237,6 +1471,7 @@ func ComputeFitSimulationWithSkills(
 	capStats := computeCapacitorStats(capCapacity, capRechargeSec, peakRecharge, netCapDrain)
 	capStats.PropDrainGJs = math.Round(propCapDrain*100) / 100
 	capStats.RepDrainGJs = math.Round(repCapDrain*100) / 100
+	capStats.WeaponDrainGJs = math.Round(weaponCapDrain*100) / 100
 
 	// Align Time = -ln(0.25) * Inertia * (Mass / 1,000,000)
 	alignSec := -math.Log(0.25) * inertia * (mass / 1_000_000.0)
@@ -1376,6 +1611,19 @@ func ComputeFitSimulationWithSkills(
 		Shield:               shieldLayer,
 		Armor:                armorLayer,
 		Structure:            structLayer,
+		BaseShieldResists: ResistanceProfile{
+			EM:        math.Round((1.0-baseShieldRes[0])*1000) / 10,
+			Thermal:   math.Round((1.0-baseShieldRes[1])*1000) / 10,
+			Kinetic:   math.Round((1.0-baseShieldRes[2])*1000) / 10,
+			Explosive: math.Round((1.0-baseShieldRes[3])*1000) / 10,
+		},
+		BaseArmorResists: ResistanceProfile{
+			EM:        math.Round((1.0-baseArmorRes[0])*1000) / 10,
+			Thermal:   math.Round((1.0-baseArmorRes[1])*1000) / 10,
+			Kinetic:   math.Round((1.0-baseArmorRes[2])*1000) / 10,
+			Explosive: math.Round((1.0-baseArmorRes[3])*1000) / 10,
+		},
+		LiveModules:          liveModules,
 		TotalRawHP:           math.Round(totalRawHP),
 		TotalEHP:             math.Round(totalEHP),
 		SustainedTankEHPs:    math.Round(sustainedTankEHPs*10) / 10,

@@ -2168,6 +2168,13 @@ templ TacticalPage(data *service.TacticalViewData) {
 								x-text="liveState ? ('Wave ' + liveState.waveNum + '/' + liveState.totalWaves + ' • ' + liveState.siteName) : ''"
 							></span>
 							<span x-show="liveState && liveState.scrammedNow" class="rounded border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-mono font-bold text-rose-200 animate-pulse">MWD SCRAMMED</span>
+							<span x-show="liveState && liveState.cappedOut" class="rounded border border-rose-400/60 bg-rose-500/25 px-2 py-0.5 text-[10px] font-mono font-bold text-rose-100 animate-pulse">CAPPED OUT</span>
+							<span
+								x-show="sim && sim.capacitor && (!liveState || !liveState.cappedOut)"
+								:class="sim && sim.capacitor && sim.capacitor.stable ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200' : 'border-amber-400/45 bg-amber-500/15 text-amber-200'"
+								class="rounded border px-2 py-0.5 text-[10px] font-mono font-semibold"
+								x-text="sim && sim.capacitor ? (sim.capacitor.stable ? ('CAP STABLE ' + Math.round(sim.capacitor.stable_percent) + '%') : ('CAP UNSTABLE ' + sim.capacitor.formatted_time)) : ''"
+							></span>
 						</div>
 						<div class="flex flex-wrap items-center gap-1.5">
 							<!-- Expanded Opponent Switcher (1v1 Mode): Presets + Saved/Doctrine Fits + Real CCP SDE NPCs -->
@@ -2247,39 +2254,50 @@ templ TacticalPage(data *service.TacticalViewData) {
 								</template>
 							</div>
 
-							<!-- Live Module Toggles (Dynamically matched to fitted modules) + Enemy EWAR Toggles -->
+							<!-- EVE Active Module Icon Rack (Click icon to toggle; auto-stops when Cap or Charges run out) -->
 							<div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
-								<button
-									type="button"
-									x-show="sim && (sim.navigation.has_active_mwd || sim.capacitor.prop_drain_gjs > 0)"
-									@click="livePropOn = !livePropOn"
-									:class="livePropOn ? 'border-sky-400/70 bg-sky-500/20 text-sky-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
-									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition"
-									x-text="sim && sim.navigation.has_active_mwd ? 'MWD' : 'AB'"
-								></button>
-								<button
-									type="button"
-									x-show="sim && (sim.active_shield_rep_hps > 0 || sim.active_armor_rep_hps > 0)"
-									@click="liveRepOn = !liveRepOn"
-									:class="liveRepOn ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
-									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition"
-									x-text="sim && sim.active_shield_rep_hps > 0 && sim.active_armor_rep_hps > 0 ? 'Rep' : (sim && sim.active_shield_rep_hps > 0 ? 'Shield Boost' : 'Armor Rep')"
-								></button>
-								<button
-									type="button"
-									x-show="sim && sim.offense && sim.offense.has_pilot_web"
-									@click="liveWebOn = !liveWebOn"
-									:class="liveWebOn ? 'border-amber-400/70 bg-amber-500/20 text-amber-100' : 'border-slate-700 bg-slate-950/60 text-slate-500'"
-									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition"
-									x-text="'Web ' + (sim && sim.offense ? sim.offense.pilot_web_range_km : 10) + 'km'"
-								></button>
+								<template x-for="m in (liveState && liveState.modules ? liveState.modules : [])" :key="'lm-' + m.id">
+									<button
+										type="button"
+										@click="toggleLiveModule(m.id)"
+										:title="m.name + (m.cap_drain_gjs > 0 ? ' • -' + m.cap_drain_gjs + ' GJ/s' : '') + (m.uses_charges ? ' • Charges: ' + m.charges + '/' + m.max_charges : '') + (m.stopReason ? ' • Auto-stopped (' + m.stopReason + ')' : '')"
+										:class="m.active ? 'border-emerald-400 bg-emerald-500/15 shadow-[0_0_12px_rgba(52,211,153,0.45)]' : (m.stopReason === 'CAP' || m.stopReason === 'SCRAM' ? 'border-rose-400/70 bg-rose-950/50' : (m.stopReason === 'EMPTY' ? 'border-amber-400/70 bg-amber-950/50' : 'border-slate-700 bg-slate-950/70 hover:border-slate-500'))"
+										class="relative h-9 w-9 rounded-full border-2 p-0.5 cursor-pointer transition flex items-center justify-center shrink-0"
+									>
+										<img
+											:src="'https://images.evetech.net/types/' + m.type_id + '/icon?size=64'"
+											:alt="m.name"
+											:class="m.active ? 'opacity-100' : 'opacity-40 grayscale'"
+											class="h-7 w-7 rounded-full object-cover transition"
+										/>
+										<!-- Active pulsing status dot -->
+										<span
+											x-show="m.active"
+											class="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950"
+										></span>
+										<!-- Remaining Charges badge (Cap Booster / Ancillary Rep) -->
+										<span
+											x-show="m.uses_charges"
+											:class="m.charges > 0 ? 'bg-slate-900/95 text-amber-300 border-amber-400/50' : 'bg-rose-950 text-rose-200 border-rose-400/60'"
+											class="absolute -bottom-1 -right-1 rounded border px-1 text-[8.5px] leading-tight font-bold"
+											x-text="m.charges"
+										></span>
+										<!-- Auto-stop reason badge (CAP / SCRAM / EMPTY) -->
+										<span
+											x-show="!m.active && m.stopReason"
+											:class="m.stopReason === 'EMPTY' ? 'bg-amber-600 text-slate-950' : 'bg-rose-600 text-white'"
+											class="absolute -top-1.5 left-1/2 -translate-x-1/2 rounded px-1 text-[7.5px] leading-tight font-extrabold uppercase tracking-tight"
+											x-text="m.stopReason"
+										></span>
+									</button>
+								</template>
 								<button
 									type="button"
 									x-show="sim && sim.offense && (sim.offense.turret_dps > 0 || sim.offense.missile_dps > 0)"
 									@click="if (!liveBurnedOut) liveOverheat = !liveOverheat"
 									:disabled="liveBurnedOut"
 									:class="liveOverheat ? 'border-rose-400 bg-rose-500/30 text-white animate-pulse' : 'border-slate-700 bg-slate-950/60 text-slate-300'"
-									class="rounded-md border px-2.5 py-1 font-bold cursor-pointer transition disabled:opacity-40"
+									class="rounded-md border px-2.5 py-1.5 font-bold cursor-pointer transition disabled:opacity-40"
 									x-text="liveBurnedOut ? 'Burned Out' : ('🔥 Heat ' + Math.round(liveHeatPct) + '%')"
 								></button>
 								<span x-show="liveMode !== 'wave'" class="mx-1 text-slate-600">|</span>

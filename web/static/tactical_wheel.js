@@ -2150,6 +2150,14 @@
 				const primary = enemies[0];
 				const initDistM = primary ? Math.hypot(primary.x - pilotStartX, primary.y) : 18000;
 
+				const liveMods = ((s && s.live_modules) || []).map((m) => ({
+					...m,
+					active: !!m.starts_active,
+					charges: m.uses_charges ? (m.max_charges || 8) : 0,
+					cycleAccum: 0,
+					stopReason: '',
+				}));
+
 				this.liveState = {
 					pilot: {
 						x: pilotStartX,
@@ -2162,6 +2170,8 @@
 						maxHull: maxH, hull: maxH,
 						maxCap: maxCap, cap: maxCap,
 					},
+					modules: liveMods,
+					cappedOut: false,
 					enemy: primary,
 					enemies: enemies,
 					targetId: primary ? primary.id : '',
@@ -2183,6 +2193,70 @@
 					lastPxPerM: 0.01,
 				};
 				this.$nextTick(() => this.drawLiveArenaCanvas());
+			},
+
+			toggleLiveModule(id) {
+				const st = this.liveState;
+				if (!st || !Array.isArray(st.modules)) return;
+				const m = st.modules.find((x) => x.id === id);
+				if (!m) return;
+				if (m.active) {
+					m.active = false;
+					m.stopReason = '';
+					return;
+				}
+				if (m.uses_charges && m.charges <= 0) {
+					m.stopReason = 'EMPTY';
+					this.liveFloaters.push({ x: st.pilot.x, y: st.pilot.y, text: 'NO CHARGES!', color: '#f59e0b', life: 1.1, dy: 0 });
+					return;
+				}
+				if (m.category === 'prop_mwd' && st.scrammedNow) {
+					m.stopReason = 'SCRAM';
+					this.liveFloaters.push({ x: st.pilot.x, y: st.pilot.y, text: 'MWD SCRAMMED!', color: '#fb7185', life: 1.1, dy: 0 });
+					return;
+				}
+				if ((m.cap_need_gj || 0) > 0 && st.pilot.cap < m.cap_need_gj) {
+					m.stopReason = 'CAP';
+					this.liveFloaters.push({ x: st.pilot.x, y: st.pilot.y, text: 'LOW CAPACITOR!', color: '#fb7185', life: 1.1, dy: 0 });
+					return;
+				}
+				m.active = true;
+				m.stopReason = '';
+				m.cycleAccum = 0;
+			},
+
+			computeLiveResists(baseRes, modules, category, bonKey) {
+				const base = baseRes || { em: 0, thermal: 0, kinetic: 0, explosive: 0 };
+				const res = [
+					1 - (base.em || 0) / 100,
+					1 - (base.thermal || 0) / 100,
+					1 - (base.kinetic || 0) / 100,
+					1 - (base.explosive || 0) / 100,
+				];
+				const modsPerType = [[], [], [], []];
+				for (const m of (modules || [])) {
+					if (!m.active || m.category !== category) continue;
+					const b = m[bonKey];
+					if (!Array.isArray(b)) continue;
+					for (let i = 0; i < 4; i++) {
+						if ((b[i] || 0) > 0) modsPerType[i].push(b[i]);
+					}
+				}
+				for (let i = 0; i < 4; i++) {
+					if (modsPerType[i].length === 0) continue;
+					modsPerType[i].sort((a, b) => b - a);
+					for (let k = 0; k < modsPerType[i].length; k++) {
+						const pen = Math.exp(-Math.pow(k / 2.67, 2));
+						res[i] *= (1 - modsPerType[i][k] * pen);
+					}
+					res[i] = Math.max(0.05, Math.min(1.0, res[i]));
+				}
+				return {
+					em: (1 - res[0]) * 100,
+					thermal: (1 - res[1]) * 100,
+					kinetic: (1 - res[2]) * 100,
+					explosive: (1 - res[3]) * 100,
+				};
 			},
 
 			toggleLiveArena() {
@@ -2266,13 +2340,28 @@
 				const scrammed = anyScram && nav.has_active_mwd;
 				st.scrammedNow = scrammed;
 
-				let pilotMaxSpd = this.livePropOn
-					? (scrammed ? (nav.scrammed_velocity_ms || 250) : (nav.max_velocity_ms || 450))
-					: (nav.scrammed_velocity_ms || Math.max(180, (nav.max_velocity_ms || 450) * 0.35));
-				if (anyWeb) pilotMaxSpd *= 0.40;
-				if (p.cap <= p.maxCap * 0.04 && this.livePropOn) {
-					pilotMaxSpd = nav.scrammed_velocity_ms || 220;
+				// Auto-stop any active MWD module when warp-scrambled
+				const mods = st.modules || [];
+				if (anyScram) {
+					for (const m of mods) {
+						if (m.category === 'prop_mwd' && m.active) {
+							m.active = false;
+							m.stopReason = 'SCRAM';
+						}
+					}
 				}
+				const hasActiveMWDMod = mods.some((m) => m.category === 'prop_mwd' && m.active);
+				const hasActiveABMod = mods.some((m) => m.category === 'prop_ab' && m.active);
+				const hasAnyPropMod = mods.some((m) => m.category === 'prop_mwd' || m.category === 'prop_ab');
+				let pilotMaxSpd = nav.scrammed_velocity_ms || Math.max(180, (nav.max_velocity_ms || 450) * 0.35);
+				if (hasActiveMWDMod) {
+					pilotMaxSpd = nav.max_velocity_ms || 450;
+				} else if (hasActiveABMod) {
+					pilotMaxSpd = nav.has_active_mwd ? (nav.scrammed_velocity_ms || 350) : (nav.max_velocity_ms || 450);
+				} else if (!hasAnyPropMod) {
+					pilotMaxSpd = nav.max_velocity_ms || 300;
+				}
+				if (anyWeb) pilotMaxSpd *= 0.40;
 
 				// Desired velocity vector for pilot relative to locked primary target
 				let desiredPx = 0, desiredPy = 0;
@@ -2319,7 +2408,9 @@
 				if (Math.hypot(p.vx, p.vy) > 5) p.heading = Math.atan2(p.vy, p.vx);
 
 				// Update every alive enemy ship independently
-				const webRangeM = (off.pilot_web_range_km || 10) * 1000;
+				const activeWebMod = (st.modules || []).find((m) => m.category === 'web' && m.active);
+				const webRangeM = ((activeWebMod && activeWebMod.web_range_km) || off.pilot_web_range_km || 10) * 1000;
+				const webFactor = (activeWebMod && activeWebMod.web_factor) || off.pilot_web_factor || 0.55;
 				let sumX = p.x, sumY = p.y, bodyCount = 1;
 				for (let idx = 0; idx < st.enemies.length; idx++) {
 					const e = st.enemies[idx];
@@ -2333,8 +2424,8 @@
 					const ety = eux;
 
 					let enemyMaxSpd = e.speedMS || 250;
-					if (e.id === target.id && this.liveWebOn && off.has_pilot_web && edist <= webRangeM) {
-						enemyMaxSpd *= (1 - (off.pilot_web_factor || 0.55));
+					if (e.id === target.id && activeWebMod && edist <= webRangeM) {
+						enemyMaxSpd *= (1 - webFactor);
 					}
 					const ePrefM = Math.max(3500, e.optKM * 880);
 					const eErr = (edist - ePrefM) / Math.max(ePrefM, 2500);
@@ -2442,8 +2533,10 @@
 				const hasDrones = (off.drone_dps || 0) > 0;
 				const maxLockKM = (s.targeting && s.targeting.max_targeting_range_km) || 0;
 				const outOfLock = maxLockKM > 0 && distKM > maxLockKM;
+				const weaponsNeedCap = (cap.weapon_drain_gjs || 0) > 0;
+				const weaponsCappedOut = weaponsNeedCap && p.cap <= p.maxCap * 0.04;
 
-				if (!outOfLock && hasTurrets && heatDmgMult > 0) {
+				if (!outOfLock && !weaponsCappedOut && hasTurrets && heatDmgMult > 0) {
 					const opt = Math.max(off.optimal_range_km || 1, 1);
 					const fall = Math.max(off.falloff_range_km || 0.5, 0.5);
 					turretHitP = this.ccpTurretHitChance(distKM, opt, fall, off.turret_tracking, angularRadS, target.sigM);
@@ -2512,6 +2605,8 @@
 					st.pilotFireStatus = 'NO WEAPONS';
 				} else if (outOfLock) {
 					st.pilotFireStatus = 'OUT OF LOCK';
+				} else if (weaponsCappedOut && !hasMissiles && !hasDrones) {
+					st.pilotFireStatus = 'CAPPED OUT';
 				} else if (this.liveBurnedOut && !hasDrones) {
 					st.pilotFireStatus = 'OVERHEATED';
 				} else if (expectedTotal < 1) {
@@ -2522,6 +2617,8 @@
 
 				if (outOfLock) {
 					this.liveFloaters.push({ x: target.x, y: target.y, text: 'OUT OF LOCK', color: '#f59e0b', life: 0.9, dy: 0 });
+				} else if (weaponsCappedOut && pilotTotal === 0) {
+					this.liveFloaters.push({ x: p.x, y: p.y, text: 'CAPPED OUT!', color: '#fb7185', life: 0.95, dy: 0 });
 				} else if (pilotTotal > 0) {
 					this.liveBeams.push({ x1: p.x, y1: p.y, x2: target.x, y2: target.y, color: pilotMissile > pilotTurret ? '#fbbf24' : '#38bdf8', life: 0.45, maxLife: 0.45 });
 					this.liveFloaters.push({ x: target.x, y: target.y, text: (pilotTurret > 0 ? hitQualityLabel + ' ' : '') + Math.round(pilotTotal), color: hitQualityLabel === 'WRECKS' ? '#fbbf24' : '#34d399', life: 1.05, dy: 0 });
@@ -2571,28 +2668,96 @@
 					weightedProf = target.dmgProfile;
 				}
 
-				// 3. Capacitor tick using exact Prop & Rep GJ/s drain
+				// 3. Per-Module Capacitor & Charge Simulation (with EVE Auto-Stop when Cap or Charges run out)
+				const liveMods = st.modules || [];
+				// 3a. Active Capacitor Boosters inject cap on cycle completion (or immediately if cap < 60%)
+				for (const m of liveMods) {
+					if (m.category !== 'cap_booster' || !m.active) continue;
+					m.cycleAccum = (m.cycleAccum || 0) + 1;
+					const cyc = Math.max(1, m.cycle_sec || 12);
+					if (m.cycleAccum >= cyc || (m.cycleAccum === 1 && p.cap < p.maxCap * 0.60)) {
+						if (m.charges > 0) {
+							const inj = m.cap_inject_gj || 400;
+							p.cap = Math.min(p.maxCap, p.cap + inj);
+							m.charges -= 1;
+							m.cycleAccum = 0;
+							this.liveFloaters.push({ x: p.x, y: p.y, text: '+' + Math.round(inj) + ' GJ', color: '#fde047', life: 1.0, dy: -4 });
+						}
+						if (m.charges <= 0) {
+							m.active = false;
+							m.stopReason = 'EMPTY';
+							this.liveFloaters.push({ x: p.x, y: p.y, text: 'CAP BOOSTER EMPTY!', color: '#f59e0b', life: 1.3, dy: -8 });
+						}
+					}
+				}
+
+				// 3b. Sum exact capacitor drain from currently active modules + firing cap-using weapons + enemy Neuts
 				const capFrac = Math.max(0.01, Math.min(1.0, p.cap / p.maxCap));
 				const capRegen = 4.0 * (cap.peak_recharge_gjs || 15) * Math.sqrt(capFrac) * (1 - Math.sqrt(capFrac));
-				let liveDrain = (cap.active_drain_gjs || 0);
-				if (!this.livePropOn || scrammed) liveDrain = Math.max(0, liveDrain - (cap.prop_drain_gjs || 0));
-				if (!this.liveRepOn) liveDrain = Math.max(0, liveDrain - (cap.rep_drain_gjs || 0));
+				let liveDrain = 0;
+				for (const m of liveMods) {
+					if (m.active && (m.cap_drain_gjs || 0) > 0) {
+						liveDrain += m.cap_drain_gjs;
+					}
+				}
+				if (weaponsNeedCap && !weaponsCappedOut && !outOfLock && !this.liveBurnedOut) {
+					liveDrain += (cap.weapon_drain_gjs || 0);
+				}
 				if (this.duelEnemyNeut && distKM <= 24 && totalNeutGJs === 0) totalNeutGJs = 16;
 				liveDrain += totalNeutGJs;
 				p.cap = Math.min(p.maxCap, Math.max(0, p.cap + capRegen - liveDrain));
-				const cappedOut = p.cap <= p.maxCap * 0.04;
 
-				// 4. Pilot 3-Layer Tank (Shield -> Armor -> Hull)
+				// 3c. Auto-stop modules whose charges ran out (ASB/AAR) or whose capacitor requirement cannot be met
+				let anyCapAutoStopped = false;
+				for (const m of liveMods) {
+					if (!m.active) continue;
+					if (m.uses_charges && m.category !== 'cap_booster') {
+						m.cycleAccum = (m.cycleAccum || 0) + 1;
+						const cyc = Math.max(1, m.cycle_sec || 5);
+						if (m.cycleAccum >= cyc) {
+							m.cycleAccum -= cyc;
+							m.charges = Math.max(0, (m.charges || 0) - 1);
+							if (m.charges <= 0) {
+								m.active = false;
+								m.stopReason = 'EMPTY';
+								this.liveFloaters.push({ x: p.x, y: p.y, text: 'CHARGES EMPTY!', color: '#f59e0b', life: 1.3, dy: -6 });
+								continue;
+							}
+						}
+					}
+					if ((m.cap_need_gj || 0) > 0 || (m.cap_drain_gjs || 0) > 0) {
+						const minRequired = Math.max(m.cap_need_gj || 0, p.maxCap * 0.03);
+						if (p.cap < minRequired) {
+							m.active = false;
+							m.stopReason = 'CAP';
+							anyCapAutoStopped = true;
+						}
+					}
+				}
+				st.cappedOut = p.cap <= p.maxCap * 0.04;
+				if (anyCapAutoStopped) {
+					this.liveFloaters.push({ x: p.x, y: p.y, text: 'CAP EMPTY — MODULES STOPPED!', color: '#fb7185', life: 1.4, dy: -10 });
+				}
+
+				// 4. Pilot 3-Layer Tank (Shield -> Armor -> Hull) using LIVE active reppers & LIVE active hardeners
 				if (p.maxShield > 0 && p.shield > 0) {
 					const sf = Math.max(0.01, Math.min(1.0, p.shield / p.maxShield));
 					p.shield = Math.min(p.maxShield, p.shield + 4.0 * (s.passive_shield_peak_hps || 0) * Math.sqrt(sf) * (1 - Math.sqrt(sf)));
 				}
-				if (this.liveRepOn && !cappedOut) {
-					if ((s.active_shield_rep_hps || 0) > 0 && p.maxShield > 0) p.shield = Math.min(p.maxShield, p.shield + s.active_shield_rep_hps);
-					if ((s.active_armor_rep_hps || 0) > 0 && p.maxArmor > 0 && p.armor < p.maxArmor) p.armor = Math.min(p.maxArmor, p.armor + s.active_armor_rep_hps);
+				let liveShieldRep = 0;
+				let liveArmorRep = 0;
+				for (const m of liveMods) {
+					if (!m.active) continue;
+					if (m.category === 'shield_rep') liveShieldRep += (m.shield_rep_hps || 0);
+					if (m.category === 'armor_rep') liveArmorRep += (m.armor_rep_hps || 0);
 				}
-				const sM = this.liveLayerDmgMult(s.shield, weightedProf);
-				const aM = this.liveLayerDmgMult(s.armor, weightedProf);
+				if (liveShieldRep > 0 && p.maxShield > 0) p.shield = Math.min(p.maxShield, p.shield + liveShieldRep);
+				if (liveArmorRep > 0 && p.maxArmor > 0 && p.armor < p.maxArmor) p.armor = Math.min(p.maxArmor, p.armor + liveArmorRep);
+
+				const liveShieldRes = this.computeLiveResists(s.base_shield_resists || (s.shield && s.shield.resists), liveMods, 'shield_hardener', 'shield_res_bon');
+				const liveArmorRes = this.computeLiveResists(s.base_armor_resists || (s.armor && s.armor.resists), liveMods, 'armor_hardener', 'armor_res_bon');
+				const sM = this.liveLayerDmgMult({ resists: liveShieldRes }, weightedProf);
+				const aM = this.liveLayerDmgMult({ resists: liveArmorRes }, weightedProf);
 				const hM = this.liveLayerDmgMult(s.structure, weightedProf);
 				let rem = totalEnemyApplied;
 				if (p.shield > 0 && rem > 0) {
