@@ -372,11 +372,28 @@ func ComputeFitSimulationWithSkills(
 	}
 	hullTraits := parseShipHullTraitBonuses(shipSpec.Traits, skillLevel, liveSkillMap)
 
+	// Helper to read exact EVE skill level in Pilot Live mode (falls back to skillLevel for All 0..5)
+	getSkillLvl := func(skillID int32) float64 {
+		if len(liveSkillMap) > 0 {
+			if lv, ok := liveSkillMap[skillID]; ok {
+				return float64(lv)
+			}
+		}
+		return skillLevel
+	}
+	cpuMgmtLvl := getSkillLvl(3426)      // CPU Management (+5%/lvl CPU output)
+	pgMgmtLvl := getSkillLvl(3413)       // Power Grid Management (+5%/lvl PG output)
+	weaponUpgLvl := getSkillLvl(3318)    // Weapon Upgrades (-5%/lvl weapon & damage mod CPU need)
+	advWeaponUpgLvl := getSkillLvl(11207) // Advanced Weapon Upgrades (-2%/lvl turret & launcher PG need)
+	elecUpgLvl := getSkillLvl(3432)      // Electronics Upgrades (-5%/lvl sensor/ewar/cloak CPU need)
+	engGridUpgLvl := getSkillLvl(3424)   // Energy Grid Upgrades (-5%/lvl cap/power mod CPU need)
+	shieldUpgLvl := getSkillLvl(3425)    // Shield Upgrades (-5%/lvl shield extender/recharger PG need)
+
 	// Base ship attributes with pilot skill scaling (CPU Management +5%/lvl, Power Grid Management +5%/lvl,
 	// Hull/Shield/Armor Management +5%/lvl, Capacitor Management +5%/lvl, Capacitor Systems Operation -5%/lvl)
 	attrs := shipSpec.Attributes
-	baseCPU := attrs[48] * (1.0 + 0.05*skillLevel)
-	basePG := attrs[11] * (1.0 + 0.05*skillLevel)
+	baseCPU := attrs[48]
+	basePG := attrs[11]
 	baseCalib := attrs[1132]
 	if baseCalib <= 0 && shipSpec.Slots.RigSlots > 0 {
 		baseCalib = 400
@@ -498,12 +515,14 @@ func ComputeFitSimulationWithSkills(
 		mwdSigBloomM                   float64
 		dmgEM, dmgTh, dmgKi, dmgEx     float64
 		modulesCostISK                 float64
-		cpuBonusPct, pgBonusPct        float64
+		cpuFlatBonus, pgFlatBonus      float64
 		dcApplied                      bool
 		passiveShieldResistMods        [4][]float64
 		passiveArmorResistMods         [4][]float64
 		liveModules                    []LiveModuleSpec
 	)
+	cpuOutputMult := 1.0
+	pgOutputMult := 1.0
 	baseShieldRes := shieldRes
 	baseArmorRes := armorRes
 
@@ -522,8 +541,54 @@ func ComputeFitSimulationWithSkills(
 		}
 
 		ma := spec.Attributes
-		cpuUsed += ma[50]
-		pgUsed += ma[30]
+		lowerName := strings.ToLower(spec.Name)
+		groupLower := strings.ToLower(spec.GroupName)
+
+		// Official EVE CPU & Powergrid usage reductions from pilot fitting skills:
+		//   Weapon Upgrades (-5%/lvl CPU) -> Turrets, Launchers, Damage Amps, Tracking/Guidance mods
+		//   Electronics Upgrades (-5%/lvl CPU) -> Sensor Booster, Signal Amp, Sensor Backup, Target Painter, Cloak
+		//   Energy Grid Upgrades (-5%/lvl CPU) -> Cap Recharger, Cap Power Relay, PDS, Cap Flux Coil, RCU
+		//   Advanced Weapon Upgrades (-2%/lvl PG) -> Turrets & Launchers
+		//   Shield Upgrades (-5%/lvl PG) -> Shield Extenders & Shield Rechargers
+		modCPU := ma[50]
+		modPG := ma[30]
+		isWeaponMod := mod.SlotKind == SlotHigh && (strings.Contains(lowerName, "launcher") || strings.Contains(groupLower, "launcher") ||
+			strings.Contains(lowerName, "blaster") || strings.Contains(lowerName, "railgun") ||
+			strings.Contains(lowerName, "laser") || strings.Contains(lowerName, "beam") || strings.Contains(lowerName, "pulse") ||
+			strings.Contains(lowerName, "autocannon") || strings.Contains(lowerName, "artillery") ||
+			strings.Contains(lowerName, "disintegrator") || strings.Contains(lowerName, "vorton"))
+		isWeaponUpgradeMod := strings.Contains(lowerName, "gyrostabilizer") || strings.Contains(lowerName, "heat sink") ||
+			strings.Contains(lowerName, "magnetic field stabilizer") || strings.Contains(lowerName, "ballistic control") ||
+			strings.Contains(lowerName, "entropic radiation sink") || strings.Contains(lowerName, "tracking computer") ||
+			strings.Contains(lowerName, "tracking enhancer") || strings.Contains(lowerName, "missile guidance")
+		isElectronicsUpgradeMod := strings.Contains(lowerName, "sensor booster") || strings.Contains(lowerName, "signal amplifier") ||
+			strings.Contains(lowerName, "sensor backup") || strings.Contains(lowerName, "target painter") ||
+			strings.Contains(lowerName, "cloaking device")
+		isEnergyGridUpgradeMod := strings.Contains(lowerName, "cap recharger") || strings.Contains(lowerName, "capacitor power relay") ||
+			strings.Contains(lowerName, "power diagnostic") || strings.Contains(lowerName, "capacitor flux coil") ||
+			strings.Contains(lowerName, "reactor control unit") || strings.Contains(lowerName, "co-processor")
+		isShieldUpgradeMod := strings.Contains(lowerName, "shield extender") || strings.Contains(lowerName, "shield recharger")
+
+		if modCPU > 0 {
+			switch {
+			case isWeaponMod || isWeaponUpgradeMod:
+				modCPU *= math.Max(0.5, 1.0-0.05*weaponUpgLvl)
+			case isElectronicsUpgradeMod:
+				modCPU *= math.Max(0.5, 1.0-0.05*elecUpgLvl)
+			case isEnergyGridUpgradeMod:
+				modCPU *= math.Max(0.5, 1.0-0.05*engGridUpgLvl)
+			}
+		}
+		if modPG > 0 {
+			switch {
+			case isWeaponMod:
+				modPG *= math.Max(0.5, 1.0-0.02*advWeaponUpgLvl)
+			case isShieldUpgradeMod:
+				modPG *= math.Max(0.5, 1.0-0.05*shieldUpgLvl)
+			}
+		}
+		cpuUsed += modCPU
+		pgUsed += modPG
 		if mod.SlotKind == SlotRig {
 			calibUsed += ma[1153] // upgradeCost
 		}
@@ -534,7 +599,6 @@ func ComputeFitSimulationWithSkills(
 			heatMult = 1.15
 		}
 
-		lowerName := strings.ToLower(spec.Name)
 		var loadedCharge *ItemSpecDetail
 		if mod.ChargeTypeID > 0 {
 			loadedCharge = itemSpecs[mod.ChargeTypeID]
@@ -611,12 +675,26 @@ func ComputeFitSimulationWithSkills(
 		if ma[335] > 0 {
 			armorPctMods = append(armorPctMods, ma[335]/100.0)
 		}
-		// CPU / Powergrid output mods (Co-Processor attr 202, Reactor Control Unit attr 145)
+		// CPU / Powergrid output mods (multiplicative, unpenalized in EVE):
+		// Co-Processor & Processor Overclocking Unit Rig (attr 202 % / attr 424 flat)
+		// Reactor Control Unit & Ancillary Current Router (attr 145 % / attr 549 flat)
 		if ma[202] > 0 {
-			cpuBonusPct += ma[202]
+			cpuOutputMult *= (1.0 + ma[202]/100.0)
+		} else if strings.Contains(lowerName, "processor overclocking unit") && ma[424] <= 0 {
+			b := 0.10
+			if spec.TechLevel >= 2 {
+				b = 0.125
+			}
+			cpuOutputMult *= (1.0 + b)
+		}
+		if ma[424] > 0 {
+			cpuFlatBonus += ma[424]
 		}
 		if ma[145] > 0 {
-			pgBonusPct += ma[145]
+			pgOutputMult *= (1.0 + ma[145]/100.0)
+		}
+		if ma[549] > 0 {
+			pgFlatBonus += ma[549]
 		}
 
 		// Signature radius & mass penalties (Shield Extenders / MWD / Plates)
@@ -1294,10 +1372,10 @@ func ComputeFitSimulationWithSkills(
 		return false
 	}
 	if hasImplant("cpu_3") {
-		cpuBonusPct += 3.0
+		cpuOutputMult *= 1.03
 	}
 	if hasImplant("pg_3") {
-		pgBonusPct += 3.0
+		pgOutputMult *= 1.03
 	}
 	if hasImplant("cap_5") {
 		capCapacity *= 1.05
@@ -1309,8 +1387,8 @@ func ComputeFitSimulationWithSkills(
 		armorRepHPs *= 1.20
 	}
 
-	totalCPU := baseCPU * (1.0 + cpuBonusPct/100.0)
-	totalPG := basePG * (1.0 + pgBonusPct/100.0)
+	totalCPU := (baseCPU + cpuFlatBonus) * (1.0 + 0.05*cpuMgmtLvl) * cpuOutputMult
+	totalPG := (basePG + pgFlatBonus) * (1.0 + 0.05*pgMgmtLvl) * pgOutputMult
 
 	// Shield / Armor hit points (official order): (base + flat extenders/plates) x rig % (stacking penalized) x skill x hull trait
 	// Shield Management +5%/lvl, Hull Upgrades +5%/lvl (armor)

@@ -124,4 +124,38 @@ func TestComputeFitSimulation_SkillLevels0To5AndHullTraits(t *testing.T) {
 		t.Errorf("expected Hull all-shield-resistance trait to boost EM resist All5(%.1f%%) > All0(%.1f%%)",
 			s5.Shield.Resists.EM, s0.Shield.Resists.EM)
 	}
+
+	// 5. CPU & PG Usage reductions: Weapon Upgrades (-25% CPU at All 5) & Advanced Weapon Upgrades (-10% PG at All 5)
+	if !(s5.CPU.Used < s0.CPU.Used) {
+		t.Errorf("expected Weapon Upgrades to reduce CPU used All5(%.2f) < All0(%.2f)", s5.CPU.Used, s0.CPU.Used)
+	}
+	if !(s5.Powergrid.Used < s0.Powergrid.Used) {
+		t.Errorf("expected Advanced Weapon Upgrades to reduce PG used All5(%.2f) < All0(%.2f)", s5.Powergrid.Used, s0.Powergrid.Used)
+	}
+}
+
+func TestComputeFitSimulation_CPUOutputMultiplicative(t *testing.T) {
+	ship := &ItemSpecDetail{
+		TypeID: 621, Name: "Caracal", IsShip: true, Mass: 11_000_000,
+		Slots:      SlotLayout{HighSlots: 5, MidSlots: 5, LowSlots: 4, RigSlots: 3},
+		Attributes: map[int32]float64{48: 400, 11: 800, 263: 2000, 265: 1000, 9: 1000, 482: 1200, 55: 300000, 37: 250, 70: 0.5, 552: 120},
+	}
+	specs := map[int32]*ItemSpecDetail{
+		1001: {TypeID: 1001, Name: "Co-Processor II", GroupName: "CPU Enhancer", Attributes: map[int32]float64{202: 9.0, 30: 1}},
+	}
+	fit := ShipFit{
+		ShipTypeID:   621,
+		SkillProfile: SkillProfileAll5,
+		Implants:     []string{"cpu_3"},
+		Modules: []FitModuleSlot{
+			{SlotKind: SlotLow, SlotIndex: 0, TypeID: 1001, State: ModulePassive},
+			{SlotKind: SlotLow, SlotIndex: 1, TypeID: 1001, State: ModulePassive},
+		},
+	}
+	res := ComputeFitSimulation(fit, ship, specs, "Jita IV-4")
+	// Expected: 400 * 1.25 (CPU Mgmt V) * 1.09 * 1.09 * 1.03 = 611.8715 tf
+	want := 400.0 * 1.25 * 1.09 * 1.09 * 1.03
+	if res.CPU.Total < want-0.2 || res.CPU.Total > want+0.2 {
+		t.Errorf("expected multiplicative CPU output ~%.2f, got %.2f", want, res.CPU.Total)
+	}
 }
