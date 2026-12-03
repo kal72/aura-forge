@@ -222,7 +222,8 @@ func (s *CopilotService) runRadarSweep(ctx context.Context) {
 
 	profitableCount := 0
 	for _, r := range allResults {
-		if r.NetProfit > 0 && r.Verdict != domain.VerdictAvoid && !r.IsPriceSpike && r.DailyVolume7d >= 5 {
+		if r.NetProfit > 0 && r.Verdict != domain.VerdictAvoid && !r.IsPriceSpike &&
+			!(r.TechLevel >= 2 && !r.OwnedBPO) && r.LiquidityWarning == "" {
 			profitableCount++
 		}
 	}
@@ -406,15 +407,15 @@ func (s *CopilotService) evaluateRadarChunk(
 			estRelists = 2
 		}
 
-		// Conservative per-run T2 BPC / Invention cost floor when pilot does not own a matching T2 BPC
+		// Realistic per-run T2 BPC / Invention cost floor when pilot does not own a matching T2 BPC
+		outPerRunInit := bp.ProductQtyPerRun
+		if outPerRunInit <= 0 {
+			outPerRunInit = 1
+		}
 		needsInventionBPC := tech >= 2 && !ownedMatched
 		perRunInventionFloor := 0.0
 		if needsInventionBPC {
-			if strings.EqualFold(bp.Category, "Ships") {
-				perRunInventionFloor = 350_000.0
-			} else {
-				perRunInventionFloor = 150_000.0
-			}
+			perRunInventionFloor = domain.EstimateConservativeT2BPCCost(bp.Category, prices[bp.ProductTypeID].LowestSell, outPerRunInit)
 		}
 
 		// Per-blueprint price map with globalAvg fallback for materials missing live orders at hub
@@ -482,6 +483,15 @@ func (s *CopilotService) evaluateRadarChunk(
 		}
 
 		verdict := domain.ClassifyManufacturingVerdict(calcRes.Profit.NetProfitPerBatch, calcRes.Profit.NetMarginPercent, calcRes.ISKPerHour)
+		estDaysToSell := domain.EstimateDaysToSell(calcRes.TotalOutputQty, dailyVol, sellOrders)
+		isLiquid, liqWarning := domain.IsLiquidForBeginner(bp.Category, dailyVol, sellOrders, estDaysToSell)
+		if !isLiquid {
+			if estDaysToSell > 7.0 {
+				verdict = domain.VerdictAvoid
+			} else if verdict == domain.VerdictStrong || verdict == domain.VerdictModerate {
+				verdict = domain.VerdictWeak
+			}
+		}
 		isSpike := false
 		spikePct := 0.0
 		if refPrice := globalAvg[bp.ProductTypeID]; refPrice > 0 && calcRes.ProductUnitSellPrice >= refPrice*1.35 {
@@ -531,6 +541,9 @@ func (s *CopilotService) evaluateRadarChunk(
 			IsPriceSpike:      isSpike,
 			PriceSpikePct:     spikePct,
 			NeedsInventionBPC: needsInventionBPC,
+			EstimatedBPCCost:  perRunInventionFloor * float64(runs),
+			EstDaysToSell:     estDaysToSell,
+			LiquidityWarning:  liqWarning,
 			SellOrdersCount:   sellOrders,
 			EstimatedRelists:  estRelists,
 			Verdict:           verdict,
@@ -550,8 +563,15 @@ func rankRadarOpportunities(all []domain.ManufacturingOpportunity, limit int) []
 		if r.NetProfit <= 0 || r.Verdict == domain.VerdictAvoid || r.IsPriceSpike {
 			continue
 		}
-		// Strictly skip dead/illiquid markets (< 5 units/day, including 0/day).
-		if r.DailyVolume7d < 5 {
+		// Never recommend unowned T2 blueprints in Top Picks (buying T2 BPCs on Contract destroys profit).
+		if r.TechLevel >= 2 && !r.OwnedBPO {
+			continue
+		}
+		// Strictly skip slow movers, low-volume items, and overcrowded seller books.
+		if r.LiquidityWarning != "" || r.EstDaysToSell > 3.5 {
+			continue
+		}
+		if ok, _ := domain.IsLiquidForBeginner(r.Category, r.DailyVolume7d, r.SellOrdersCount, r.EstDaysToSell); !ok {
 			continue
 		}
 		candidates = append(candidates, r)

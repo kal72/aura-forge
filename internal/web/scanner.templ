@@ -554,10 +554,18 @@ templ ScannerManufacturingPartial(isAdmin bool, results []domain.ManufacturingOp
 												}
 												if r.NeedsInventionBPC {
 													<span
-														class="rounded border border-violet-400/45 bg-violet-500/20 px-1.5 py-0.2 font-mono text-[9px] font-bold text-violet-200"
-														title={ i18n.L(ctx, "Tech II item requires a BPC or Invention — includes a conservative baseline BPC/Invention cost per run.", "Item Tech II memerlukan BPC atau Invention — estimasi biaya dasar BPC/Invention per run sudah dimasukkan.") }
+														class="rounded border border-rose-400/50 bg-rose-500/15 px-1.5 py-0.2 font-mono text-[9px] font-bold text-rose-200"
+														title={ i18n.L(ctx, "Tech II item requires Invention from a T1 BPO (estimated BPC cost included). Do NOT buy overpriced T2 BPCs on Contract!", "Item Tech II harus dibuat lewat Invention dari BPO T1 (estimasi biaya BPC sudah dimasukkan). JANGAN beli BPC T2 mahal di Contract!") }
 													>
-														+ BPC/INVENT
+														INVENT T2 (NO CONTRACT BPC)
+													</span>
+												}
+												if r.LiquidityWarning != "" {
+													<span
+														class="rounded border border-rose-400/55 bg-rose-500/20 px-1.5 py-0.2 font-mono text-[9px] font-bold text-rose-200"
+														title={ r.LiquidityWarning }
+													>
+														SLOW MOVER
 													</span>
 												}
 												if r.IsPriceSpike {
@@ -592,6 +600,15 @@ templ ScannerManufacturingPartial(isAdmin bool, results []domain.ManufacturingOp
 								</td>
 								<td class="px-3 py-3 text-right font-mono whitespace-nowrap">
 									<div class="text-sky-200 font-semibold">{ FormatVolumeCtx(ctx, r.DailyVolume7d) }</div>
+									if r.EstDaysToSell > 0 {
+										if r.EstDaysToSell <= 2.0 {
+											<div class="text-[9.5px] text-emerald-300">{ fmt.Sprintf("~%.1fd to sell", r.EstDaysToSell) }</div>
+										} else if r.EstDaysToSell <= 3.5 {
+											<div class="text-[9.5px] text-amber-300">{ fmt.Sprintf("~%.1fd to sell", r.EstDaysToSell) }</div>
+										} else {
+											<div class="text-[9.5px] text-rose-300 font-semibold">{ fmt.Sprintf("~%.1fd (slow!)", r.EstDaysToSell) }</div>
+										}
+									}
 									if r.DailyVolume7d < float64(r.OutputQty) {
 										<div class="text-[9px] text-amber-300">{ i18n.L(ctx, "LOW VOLUME", "VOLUME RENDAH") }</div>
 									}

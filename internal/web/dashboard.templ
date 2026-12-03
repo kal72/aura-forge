@@ -752,7 +752,12 @@ templ DashboardRadarPartial(snap service.RadarSnapshot) {
 										</div>
 									</div>
 								</td>
-								<td class="px-2.5 py-2 text-right font-mono text-sky-200 whitespace-nowrap">{ FormatVolume(r.DailyVolume7d) }</td>
+								<td class="px-2.5 py-2 text-right font-mono text-sky-200 whitespace-nowrap">
+									<div>{ FormatVolume(r.DailyVolume7d) }</div>
+									if r.EstDaysToSell > 0 {
+										<div class="text-[9px] text-emerald-300/90">{ fmt.Sprintf("~%.1fd • %d sellers", r.EstDaysToSell, r.SellOrdersCount) }</div>
+									}
+								</td>
 								<td class="px-2.5 py-2 text-right font-mono whitespace-nowrap">
 									<div class="text-amber-200 font-semibold">{ FormatISK(r.RecommendedSell) }</div>
 									if r.BreakEvenSell > 0 {

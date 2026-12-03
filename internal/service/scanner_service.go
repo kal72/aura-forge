@@ -530,15 +530,15 @@ func (s *CopilotService) ScanManufacturingOpportunitiesV2(ctx context.Context, r
 			estRelists = 2
 		}
 
-		// Conservative per-run T2 BPC / Invention cost floor when the pilot does not own a matching T2 BPC
+		// Realistic per-run T2 BPC / Invention cost floor when the pilot does not own a matching T2 BPC
+		outPerRunInit := bp.ProductQtyPerRun
+		if outPerRunInit <= 0 {
+			outPerRunInit = 1
+		}
 		needsInventionBPC := tech >= 2 && !ownedMatched
 		perRunInventionFloor := 0.0
 		if needsInventionBPC {
-			if strings.EqualFold(bp.Category, "Ships") {
-				perRunInventionFloor = 350_000.0
-			} else {
-				perRunInventionFloor = 150_000.0
-			}
+			perRunInventionFloor = domain.EstimateConservativeT2BPCCost(bp.Category, sellPrices[bp.ProductTypeID].LowestSell, outPerRunInit)
 		}
 
 		baseInput := domain.BlueprintCalcInput{
@@ -624,6 +624,15 @@ func (s *CopilotService) ScanManufacturingOpportunitiesV2(ctx context.Context, r
 		}
 
 		verdict := domain.ClassifyManufacturingVerdict(calcRes.Profit.NetProfitPerBatch, calcRes.Profit.NetMarginPercent, calcRes.ISKPerHour)
+		estDaysToSell := domain.EstimateDaysToSell(calcRes.TotalOutputQty, dailyVol, sellOrders)
+		isLiquid, liqWarning := domain.IsLiquidForBeginner(bp.Category, dailyVol, sellOrders, estDaysToSell)
+		if !isLiquid {
+			if estDaysToSell > 7.0 {
+				verdict = domain.VerdictAvoid
+			} else if verdict == domain.VerdictStrong || verdict == domain.VerdictModerate {
+				verdict = domain.VerdictWeak
+			}
+		}
 		isSpike := false
 		spikePct := 0.0
 		if refPrice := globalAvg[bp.ProductTypeID]; refPrice > 0 && calcRes.ProductUnitSellPrice >= refPrice*1.35 {
@@ -640,8 +649,8 @@ func (s *CopilotService) ScanManufacturingOpportunitiesV2(ctx context.Context, r
 		if req.ProfitableOnly && verdict == domain.VerdictAvoid {
 			continue
 		}
-		// Exclude dead/0-volume items when browsing profitable opportunities (still visible on explicit search).
-		if req.ProfitableOnly && strings.TrimSpace(req.SearchQuery) == "" && dailyVol < 1 {
+		// Exclude dead/slow-mover items when browsing profitable opportunities (still visible on explicit search).
+		if req.ProfitableOnly && strings.TrimSpace(req.SearchQuery) == "" && !isLiquid {
 			continue
 		}
 		if req.FitsCapitalOnly && !fitsCap {
@@ -684,6 +693,9 @@ func (s *CopilotService) ScanManufacturingOpportunitiesV2(ctx context.Context, r
 			IsPriceSpike:      isSpike,
 			PriceSpikePct:     spikePct,
 			NeedsInventionBPC: needsInventionBPC,
+			EstimatedBPCCost:  perRunInventionFloor * float64(runs),
+			EstDaysToSell:     estDaysToSell,
+			LiquidityWarning:  liqWarning,
 			SellOrdersCount:   sellOrders,
 			EstimatedRelists:  estRelists,
 			Verdict:           verdict,
