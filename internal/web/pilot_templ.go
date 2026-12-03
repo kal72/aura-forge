@@ -923,7 +923,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 						return templ_7745c5c3_Err
 					}
 				} else if view.ActiveTab == "assets" {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "<select name=\"filter\" class=\"rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200\"><option value=\"\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "<select name=\"filter\" onchange=\"this.form.requestSubmit()\" class=\"rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200\"><option value=\"\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -963,7 +963,7 @@ func PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) templ.C
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, ">Minerals &amp; Materials</option> <option value=\"BLUEPRINT\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, ">Minerals, Ore &amp; Materials</option> <option value=\"BLUEPRINT\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

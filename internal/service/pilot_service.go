@@ -442,33 +442,9 @@ func (s *CopilotService) GetPilotHubView(ctx context.Context, activeTab, searchQ
 			return hangar[i].TypeName < hangar[j].TypeName
 		})
 
-		matchAssetCategory := func(it PilotHangarItem, filter string) bool {
-			if filter == "" {
-				return true
-			}
-			cat := strings.ToLower(it.Category)
-			grp := strings.ToLower(it.GroupName)
-			switch filter {
-			case "SHIP":
-				return strings.Contains(cat, "ship")
-			case "MODULE":
-				return strings.Contains(cat, "module") || strings.Contains(grp, "rig") || strings.Contains(cat, "subsystem")
-			case "MATERIAL":
-				return strings.Contains(cat, "material") || strings.Contains(cat, "commodity") || strings.Contains(cat, "planetary") || strings.Contains(grp, "mineral") || strings.Contains(grp, "ore") || strings.Contains(grp, "ice") || strings.Contains(grp, "salvage") || strings.Contains(grp, "component")
-			case "BLUEPRINT":
-				return strings.Contains(cat, "blueprint") || strings.Contains(strings.ToLower(it.TypeName), "blueprint")
-			case "CHARGE":
-				return strings.Contains(cat, "charge") || strings.Contains(cat, "drone")
-			case "OTHER":
-				return !strings.Contains(cat, "ship") && !strings.Contains(cat, "module") && !strings.Contains(cat, "material") && !strings.Contains(cat, "commodity") && !strings.Contains(cat, "blueprint") && !strings.Contains(cat, "charge") && !strings.Contains(cat, "drone")
-			default:
-				return true
-			}
-		}
-
 		filtered := make([]PilotHangarItem, 0, len(hangar))
 		for _, it := range hangar {
-			if !matchAssetCategory(it, tf) {
+			if tf != "" && classifyPilotAssetCategory(it) != tf {
 				continue
 			}
 			if qLower != "" &&
@@ -484,6 +460,33 @@ func (s *CopilotService) GetPilotHubView(ctx context.Context, activeTab, searchQ
 	}
 
 	return view, nil
+}
+
+// classifyPilotAssetCategory maps a hangar item's normalized SDE Category/GroupName into one of the
+// 6 Inventory/Hangar filter buckets (SHIP | MODULE | MATERIAL | BLUEPRINT | CHARGE | OTHER) with zero overlap.
+func classifyPilotAssetCategory(it PilotHangarItem) string {
+	cat := strings.ToLower(strings.TrimSpace(it.Category))
+	grp := strings.ToLower(strings.TrimSpace(it.GroupName))
+	name := strings.ToLower(strings.TrimSpace(it.TypeName))
+
+	switch {
+	case it.IsBlueprint || it.IsBPC || strings.Contains(cat, "blueprint") || strings.Contains(name, "blueprint"):
+		return "BLUEPRINT"
+	case strings.Contains(cat, "ship"):
+		return "SHIP"
+	case strings.Contains(cat, "module") || strings.Contains(cat, "rig") || strings.Contains(cat, "subsystem") || strings.Contains(grp, "rig"):
+		return "MODULE"
+	case strings.Contains(cat, "ammunition") || strings.Contains(cat, "charge") || strings.Contains(cat, "drone") || strings.Contains(cat, "fighter"):
+		return "CHARGE"
+	case strings.Contains(cat, "material") || strings.Contains(cat, "mineral") || strings.Contains(cat, "ore") ||
+		strings.Contains(cat, "ice") || strings.Contains(cat, "commodity") || strings.Contains(cat, "commodities") ||
+		strings.Contains(cat, "planetary") || strings.Contains(grp, "mineral") || strings.Contains(grp, "ore") ||
+		strings.Contains(grp, "ice") || strings.Contains(grp, "salvage") || strings.Contains(grp, "component") ||
+		strings.Contains(grp, "fuel block"):
+		return "MATERIAL"
+	default:
+		return "OTHER"
+	}
 }
 
 // SyncCorpBlueprintsSSO explicitly syncs the connected character's corporation blueprints from EVE ESI

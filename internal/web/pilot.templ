@@ -379,11 +379,11 @@ templ PilotHubPage(mode service.ModeInfo, view *service.PilotHubViewData) {
 								<option value="BPC" selected?={ view.TypeFilter == "BPC" }>Copies (BPC) Only</option>
 							</select>
 						} else if view.ActiveTab == "assets" {
-							<select name="filter" class="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200">
+							<select name="filter" onchange="this.form.requestSubmit()" class="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs text-slate-200">
 								<option value="" selected?={ view.TypeFilter == "" }>All Categories</option>
 								<option value="SHIP" selected?={ view.TypeFilter == "SHIP" }>Ships</option>
 								<option value="MODULE" selected?={ view.TypeFilter == "MODULE" }>Modules &amp; Rigs</option>
-								<option value="MATERIAL" selected?={ view.TypeFilter == "MATERIAL" }>Minerals &amp; Materials</option>
+								<option value="MATERIAL" selected?={ view.TypeFilter == "MATERIAL" }>Minerals, Ore &amp; Materials</option>
 								<option value="BLUEPRINT" selected?={ view.TypeFilter == "BLUEPRINT" }>Blueprints</option>
 								<option value="CHARGE" selected?={ view.TypeFilter == "CHARGE" }>Ammo, Charges &amp; Drones</option>
 								<option value="OTHER" selected?={ view.TypeFilter == "OTHER" }>Other Items</option>
