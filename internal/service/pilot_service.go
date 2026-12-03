@@ -11,12 +11,24 @@ import (
 	"aura-forge/internal/domain"
 )
 
-// PilotHangarItem aggregates multiple asset stacks of the same TypeID for clean display.
+// SDETypeMetaReader is an optional local SDE extension for batch resolving item group & category metadata.
+type SDETypeMetaReader interface {
+	GetTypeMetaByIDs(ctx context.Context, typeIDs []int32) (map[int32]domain.SDEType, error)
+}
+
+// PilotHangarItem aggregates multiple asset stacks of the same TypeID (splitting BPO vs BPC)
+// with SDE category and live valuation.
 type PilotHangarItem struct {
-	TypeID     int32  `json:"type_id"`
-	TypeName   string `json:"type_name"`
-	TotalQty   int64  `json:"total_qty"`
-	StackCount int    `json:"stack_count"`
+	TypeID        int32   `json:"type_id"`
+	TypeName      string  `json:"type_name"`
+	Category      string  `json:"category,omitempty"`
+	GroupName     string  `json:"group_name,omitempty"`
+	IsBlueprint   bool    `json:"is_blueprint,omitempty"`
+	IsBPC         bool    `json:"is_bpc,omitempty"`
+	TotalQty      int64   `json:"total_qty"`
+	StackCount    int     `json:"stack_count"`
+	UnitPriceISK  float64 `json:"unit_price_isk"`
+	TotalValueISK float64 `json:"total_value_isk"`
 }
 
 // PilotHubViewData bundles all live EVE SSO character data for the dedicated /pilot hub
@@ -41,6 +53,8 @@ type PilotHubViewData struct {
 	TotalBlueprints     int                         `json:"total_blueprints"`
 	TotalCorpBlueprints int                         `json:"total_corp_blueprints"`
 	TotalHangarItems    int                         `json:"total_hangar_items"`
+	TotalHangarUnits    int64                       `json:"total_hangar_units"`
+	TotalHangarValueISK float64                     `json:"total_hangar_value_isk"`
 	Jobs                []domain.CharacterJob       `json:"jobs"`
 	Orders              []domain.CharacterOrder     `json:"orders"`
 	Blueprints          []domain.CharacterBlueprint `json:"blueprints"`
@@ -163,20 +177,44 @@ func (s *CopilotService) GetPilotHubView(ctx context.Context, activeTab, searchQ
 	})
 	view.TotalCorpBlueprints = len(corpBPs)
 
-	byType := make(map[int32]*PilotHangarItem)
+	// Index synced personal blueprints by ItemID so BPCs in hangar_assets are accurately distinguished from BPOs
+	bpByItemID := make(map[int64]domain.CharacterBlueprint, len(bps))
+	for _, bp := range bps {
+		if bp.ItemID > 0 {
+			bpByItemID[bp.ItemID] = bp
+		}
+	}
+
+	type hangarGroupKey struct {
+		TypeID int32
+		IsBPC  bool
+	}
+	byType := make(map[hangarGroupKey]*PilotHangarItem)
 	for _, a := range assets {
 		if a.Quantity <= 0 {
 			continue
 		}
-		if cur, ok := byType[a.TypeID]; ok {
+		isBP := strings.Contains(strings.ToLower(a.TypeName), "blueprint")
+		isBPC := false
+		if bp, ok := bpByItemID[a.ItemID]; ok {
+			isBP = true
+			isBPC = bp.IsCopy
+		}
+		key := hangarGroupKey{TypeID: a.TypeID, IsBPC: isBPC}
+		if cur, ok := byType[key]; ok {
 			cur.TotalQty += a.Quantity
 			cur.StackCount++
+			if isBP {
+				cur.IsBlueprint = true
+			}
 		} else {
-			byType[a.TypeID] = &PilotHangarItem{
-				TypeID:     a.TypeID,
-				TypeName:   a.TypeName,
-				TotalQty:   a.Quantity,
-				StackCount: 1,
+			byType[key] = &PilotHangarItem{
+				TypeID:      a.TypeID,
+				TypeName:    a.TypeName,
+				IsBlueprint: isBP,
+				IsBPC:       isBPC,
+				TotalQty:    a.Quantity,
+				StackCount:  1,
 			}
 		}
 	}
@@ -217,11 +255,24 @@ func (s *CopilotService) GetPilotHubView(ctx context.Context, activeTab, searchQ
 	case "jobs":
 		filtered := make([]domain.CharacterJob, 0, len(jobs))
 		for _, j := range jobs {
-			if tf == "MFG" && j.ActivityID != 1 {
-				continue
-			}
-			if tf == "RESEARCH" && j.ActivityID == 1 {
-				continue
+			isReady := j.Status == "ready" || (j.Status == "active" && !j.EndDate.IsZero() && j.EndDate.Before(now))
+			switch tf {
+			case "READY":
+				if !isReady {
+					continue
+				}
+			case "MFG":
+				if j.ActivityID != 1 {
+					continue
+				}
+			case "RESEARCH":
+				if j.ActivityID != 3 && j.ActivityID != 4 && j.ActivityID != 5 && j.ActivityID != 8 {
+					continue
+				}
+			case "REACTION":
+				if j.ActivityID != 9 && j.ActivityID != 11 {
+					continue
+				}
 			}
 			if qLower != "" && !strings.Contains(strings.ToLower(j.TypeName), qLower) {
 				continue
@@ -337,9 +388,82 @@ func (s *CopilotService) GetPilotHubView(ctx context.Context, activeTab, searchQ
 		view.CorpBlueprints = filtered[sIdx:eIdx]
 
 	case "assets":
+		// Enrich with local PostgreSQL SDE category/group metadata (0ms, 0 ESI)
+		if len(hangar) > 0 {
+			typeIDs := make([]int32, 0, len(hangar))
+			for _, it := range hangar {
+				if it.TypeID > 0 {
+					typeIDs = append(typeIDs, it.TypeID)
+				}
+			}
+			if metaReader, ok := s.sde.(SDETypeMetaReader); ok && metaReader != nil {
+				if metaMap, err := metaReader.GetTypeMetaByIDs(ctx, typeIDs); err == nil {
+					for i := range hangar {
+						if m, ok := metaMap[hangar[i].TypeID]; ok {
+							if m.Name != "" {
+								hangar[i].TypeName = m.Name
+							}
+							hangar[i].Category = m.Category
+							hangar[i].GroupName = m.GroupName
+							if strings.EqualFold(m.Category, "Blueprint") || strings.HasSuffix(strings.ToLower(m.Name), " blueprint") {
+								hangar[i].IsBlueprint = true
+							}
+						}
+					}
+				}
+			}
+			// Enrich with instant cached New Eden global market prices (single ESI call for all 16,000+ items — 0ms when cached)
+			// Blueprint Copies (BPC) CANNOT be sold on the public EVE Market (Contract only), so never price them at BPO market price.
+			if gp, ok := s.market.(domain.GlobalMarketPriceProvider); ok && gp != nil {
+				if list, gErr := gp.GetGlobalMarketPrices(ctx); gErr == nil && len(list) > 0 {
+					globalAvg := make(map[int32]float64, len(list))
+					for _, p := range list {
+						if p.AveragePrice > 0 {
+							globalAvg[p.TypeID] = p.AveragePrice
+						} else if p.AdjustedPrice > 0 {
+							globalAvg[p.TypeID] = p.AdjustedPrice
+						}
+					}
+					for i := range hangar {
+						if hangar[i].IsBPC {
+							continue
+						}
+						if px := globalAvg[hangar[i].TypeID]; px > 0 {
+							hangar[i].UnitPriceISK = domain.RoundISK(px)
+							hangar[i].TotalValueISK = domain.RoundISK(px * float64(hangar[i].TotalQty))
+						}
+					}
+				}
+			}
+		}
+
+		// Compute totals across all hangar items before filtering
+		for _, it := range hangar {
+			view.TotalHangarUnits += it.TotalQty
+			view.TotalHangarValueISK += it.TotalValueISK
+		}
+		view.TotalHangarValueISK = domain.RoundISK(view.TotalHangarValueISK)
+
+		// Sort by highest total ISK value descending, then quantity descending, then name
+		sort.Slice(hangar, func(i, j int) bool {
+			if hangar[i].TotalValueISK != hangar[j].TotalValueISK {
+				return hangar[i].TotalValueISK > hangar[j].TotalValueISK
+			}
+			if hangar[i].TotalQty != hangar[j].TotalQty {
+				return hangar[i].TotalQty > hangar[j].TotalQty
+			}
+			return hangar[i].TypeName < hangar[j].TypeName
+		})
+
 		filtered := make([]PilotHangarItem, 0, len(hangar))
 		for _, it := range hangar {
-			if qLower != "" && !strings.Contains(strings.ToLower(it.TypeName), qLower) {
+			if tf != "" && classifyPilotAssetCategory(it) != tf {
+				continue
+			}
+			if qLower != "" &&
+				!strings.Contains(strings.ToLower(it.TypeName), qLower) &&
+				!strings.Contains(strings.ToLower(it.GroupName), qLower) &&
+				!strings.Contains(strings.ToLower(it.Category), qLower) {
 				continue
 			}
 			filtered = append(filtered, it)
@@ -349,6 +473,33 @@ func (s *CopilotService) GetPilotHubView(ctx context.Context, activeTab, searchQ
 	}
 
 	return view, nil
+}
+
+// classifyPilotAssetCategory maps a hangar item's normalized SDE Category/GroupName into one of the
+// 6 Inventory/Hangar filter buckets (SHIP | MODULE | MATERIAL | BLUEPRINT | CHARGE | OTHER) with zero overlap.
+func classifyPilotAssetCategory(it PilotHangarItem) string {
+	cat := strings.ToLower(strings.TrimSpace(it.Category))
+	grp := strings.ToLower(strings.TrimSpace(it.GroupName))
+	name := strings.ToLower(strings.TrimSpace(it.TypeName))
+
+	switch {
+	case it.IsBlueprint || it.IsBPC || strings.Contains(cat, "blueprint") || strings.Contains(name, "blueprint"):
+		return "BLUEPRINT"
+	case strings.Contains(cat, "ship"):
+		return "SHIP"
+	case strings.Contains(cat, "module") || strings.Contains(cat, "rig") || strings.Contains(cat, "subsystem") || strings.Contains(grp, "rig"):
+		return "MODULE"
+	case strings.Contains(cat, "ammunition") || strings.Contains(cat, "charge") || strings.Contains(cat, "drone") || strings.Contains(cat, "fighter"):
+		return "CHARGE"
+	case strings.Contains(cat, "material") || strings.Contains(cat, "mineral") || strings.Contains(cat, "ore") ||
+		strings.Contains(cat, "ice") || strings.Contains(cat, "commodity") || strings.Contains(cat, "commodities") ||
+		strings.Contains(cat, "planetary") || strings.Contains(grp, "mineral") || strings.Contains(grp, "ore") ||
+		strings.Contains(grp, "ice") || strings.Contains(grp, "salvage") || strings.Contains(grp, "component") ||
+		strings.Contains(grp, "fuel block"):
+		return "MATERIAL"
+	default:
+		return "OTHER"
+	}
 }
 
 // SyncCorpBlueprintsSSO explicitly syncs the connected character's corporation blueprints from EVE ESI

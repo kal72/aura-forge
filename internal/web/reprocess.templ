@@ -1,0 +1,894 @@
+package web
+
+import (
+	"fmt"
+	"net/url"
+
+	"aura-forge/internal/domain"
+	"aura-forge/internal/i18n"
+	"aura-forge/internal/service"
+)
+
+func reprocessVerdictBadge(v domain.ReprocessVerdictKind) (string, string) {
+	switch v {
+	case domain.VerdictReprocess:
+		return "REPROCESS", "border-emerald-400/55 bg-emerald-500/20 text-emerald-200"
+	case domain.VerdictSellRaw:
+		return "SELL RAW", "border-sky-400/55 bg-sky-500/20 text-sky-200"
+	case domain.VerdictEqual:
+		return "EQUAL (SELL RAW)", "border-slate-500/50 bg-slate-700/40 text-slate-200"
+	case domain.VerdictInsufficientBatch:
+		return "LOW QUANTITY", "border-amber-400/45 bg-amber-500/15 text-amber-200"
+	default:
+		return "NO RECIPE", "border-slate-700 bg-slate-900/70 text-slate-400"
+	}
+}
+
+func reprocessModeLabel(mode domain.ReprocessPricingMode) string {
+	switch mode {
+	case domain.ReprocessModeSellOrder:
+		return "Sell Order"
+	case domain.ReprocessModeSelfMfg:
+		return "Own Manufacturing (Save Buy Cost)"
+	default:
+		return "Immediate (Buy Order)"
+	}
+}
+
+type reprocessBootPayload struct {
+	SSOConnected      bool   `json:"sso_connected"`
+	CharacterName     string `json:"character_name"`
+	UsingSSOSkills    bool   `json:"using_sso_skills"`
+	ReprocessingSkill int    `json:"reprocessing_skill"`
+	EfficiencySkill   int    `json:"efficiency_skill"`
+	SpecificOreSkill  int    `json:"specific_ore_skill"`
+	ScrapmetalSkill   int    `json:"scrapmetal_skill"`
+}
+
+// ReprocessPage renders the standalone Reprocessing & Profit Analyzer page (/reprocess).
+templ ReprocessPage(
+	mode service.ModeInfo,
+	settings domain.UserSettings,
+	reproCfg domain.ReprocessSettings,
+	sdeCount int,
+	initialRes *domain.ReprocessAnalysisResult,
+	initialErr string,
+) {
+	@Layout("Reprocessing & Profit", "reprocess", mode) {
+		@templ.JSONScript("af-reprocess-boot", reprocessBootPayload{
+			SSOConnected:      mode.SSOConnected,
+			CharacterName:     mode.CharacterName,
+			UsingSSOSkills:    reproCfg.UsingSSOSkills,
+			ReprocessingSkill: reproCfg.ReprocessingSkill,
+			EfficiencySkill:   reproCfg.EfficiencySkill,
+			SpecificOreSkill:  reproCfg.SpecificOreSkill,
+			ScrapmetalSkill:   reproCfg.ScrapmetalSkill,
+		})
+		<div
+			class="space-y-6"
+			x-data="afReprocessWorkbench()"
+			x-init="init()"
+			@keydown.escape.window="browseModalOpen = false"
+		>
+			<!-- Header -->
+			<div class="flex flex-wrap items-center justify-between gap-4">
+				<div>
+					<div class="flex flex-wrap items-center gap-2">
+						<h1 class="text-2xl font-bold tracking-tight text-white">Reprocessing &amp; Profit Analyzer</h1>
+						<span class="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
+							{ fmt.Sprintf("%d SDE Recipes", sdeCount) }
+						</span>
+						<span x-show="skillMode === 'sso'" class="rounded-full border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-200">
+							EVE Player Skills Active
+						</span>
+					</div>
+					<p class="text-xs text-slate-300/80 mt-0.5">
+						{ i18n.L(ctx, "Compare Sell Raw vs Reprocess net ISK (after facility yield, skills, reprocessing tax, Broker Fee, and Sales Tax) — or evaluate minerals kept for your own Manufacturing.", "Bandingkan net ISK jual mentah vs hasil Reprocess (setelah yield fasilitas, skill, pajak reprocessing, Broker Fee, dan Sales Tax) — atau nilai mineral untuk dipakai Manufacturing sendiri.") }
+					</p>
+				</div>
+
+				if mode.AI.Enabled {
+					<button
+						type="button"
+						data-prompt="Analyze my Personal Hangar for reprocessing profit vs selling raw at my active Trade Hub, and recommend which items to reprocess and which to sell raw."
+						@click="window.dispatchEvent(new CustomEvent('open-aura-ai', { detail: { page: 'Reprocessing & Profit', context: 'User is on /reprocess analyzing Sell Raw vs Reprocess profit.', prompt: $el.dataset.prompt } }))"
+						class="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/55 bg-gradient-to-r from-violet-600/35 to-amber-500/25 px-3 py-2 text-xs font-bold text-amber-100 hover:border-amber-300/80 transition cursor-pointer"
+					>
+						<span>⚡ Ask Aura AI</span>
+					</button>
+				}
+			</div>
+
+			if sdeCount <= 20 {
+				<div class="rounded-xl border border-amber-400/45 bg-amber-500/10 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+					<div>
+						<strong class="text-amber-200">{ i18n.L(ctx, "Seed Ores Loaded:", "Data Ore Dasar Aktif:") }</strong>
+						{ i18n.L(ctx, "Core High-Sec ores are ready. To reprocess all modules, loot, ice, and null-sec ores, run Import Official CCP SDE once in Settings.", "Ore dasar High-Sec sudah siap. Untuk reprocess semua modul, loot, ice, dan ore lain, jalankan Import Official CCP SDE sekali di Settings.") }
+					</div>
+					if mode.IsAdmin() {
+						<a href="/settings" class="rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 font-bold text-amber-100 hover:bg-amber-500/30 transition whitespace-nowrap">
+							Open Settings →
+						</a>
+					}
+				</div>
+			}
+
+			<!-- Input & Yield Configuration Form (Balanced 12-col Grid with Consistent Card Min-Height) -->
+			<form
+				hx-post="/reprocess/analyze"
+				hx-target="#reprocess-results"
+				hx-swap="innerHTML"
+				hx-indicator="#reprocess-spin"
+				class="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12"
+			>
+				<input type="hidden" name="source" :value="source"/>
+				<input type="hidden" name="skill_mode" :value="skillMode"/>
+				<input type="hidden" name="paste_text" :disabled="source !== 'browse'" :value="basketAsPasteText()"/>
+
+				<!-- LEFT CARD: 3 Input Tabs (Selected Items + Browse Popup | Paste Clipboard | EVE Player Hangar) -->
+				<div class="tactical-panel min-h-[390px] min-w-0 rounded-xl p-4 lg:col-span-6 flex flex-col gap-3">
+					<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+						<div class="inline-flex flex-wrap gap-1 rounded-lg border border-slate-700/80 bg-slate-950/75 p-0.5 text-xs font-semibold">
+							<button
+								type="button"
+								@click="source = 'browse'"
+								:class="source === 'browse' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'"
+								class="rounded-md px-2.5 py-1 transition cursor-pointer whitespace-nowrap"
+							>
+								Selected Items (<span x-text="basket.length"></span>)
+							</button>
+							<button
+								type="button"
+								@click="source = 'clipboard'"
+								:class="source === 'clipboard' ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'"
+								class="rounded-md px-2.5 py-1 transition cursor-pointer whitespace-nowrap"
+							>
+								Paste Clipboard
+							</button>
+							if mode.SSOConnected {
+								<button
+									type="button"
+									@click="switchToHangarTab()"
+									:class="source === 'hangar' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'"
+									class="rounded-md px-2.5 py-1 transition cursor-pointer whitespace-nowrap"
+								>
+									My Hangar (<span x-text="hangarLoaded ? hangarItems.length : 'SSO'"></span>)
+								</button>
+							}
+						</div>
+
+						<!-- Contextual Action Button per Tab -->
+						<div class="flex items-center gap-1.5">
+							<button
+								type="button"
+								x-show="source === 'browse'"
+								@click="openBrowseModal()"
+								class="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-100 hover:bg-amber-500/35 cursor-pointer transition whitespace-nowrap"
+							>
+								<span>+ Browse Items</span>
+							</button>
+							<button
+								type="button"
+								x-show="source === 'clipboard'"
+								@click="pasteText = 'Veldspar\t10000\nScordite\t5000\nPyroxeres\t4000\nPlagioclase\t3000'"
+								class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-violet-400/50 cursor-pointer whitespace-nowrap"
+							>
+								Load Sample Ores
+							</button>
+						</div>
+					</div>
+
+					<!-- TAB 1: SELECTED ITEMS LIST (with Browse Popup trigger) -->
+					<div x-show="source === 'browse'" class="flex-1 flex flex-col min-h-0">
+						<div x-show="basket.length === 0" class="flex-1 flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/45 p-6 text-center">
+							<div class="text-xs text-slate-300 max-w-sm">
+								{ i18n.L(ctx, "No items selected yet. Open the Browse popup to pick ores, modules, or loot one by one and set quantities.", "Belum ada item dipilih. Buka popup Browse untuk memilih ore, modul, atau loot satu per satu lalu atur jumlahnya.") }
+							</div>
+							<button
+								type="button"
+								@click="openBrowseModal()"
+								class="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-500/20 px-4 py-2 text-xs font-bold text-amber-100 hover:bg-amber-500/35 cursor-pointer transition"
+							>
+								<span>+ Browse Reprocessable Items</span>
+							</button>
+						</div>
+
+						<div x-show="basket.length > 0" class="flex-1 flex flex-col min-h-0 gap-2">
+							<div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+								<span>Items ready to analyze: <strong class="text-white" x-text="basket.length"></strong></span>
+								<button type="button" @click="basket = []" class="text-rose-300 hover:underline cursor-pointer">Clear All</button>
+							</div>
+							<div class="flex-1 max-h-[260px] overflow-y-auto space-y-1.5 pr-1">
+								<template x-for="(b, idx) in basket" :key="b.type_id">
+									<div class="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/75 px-3 py-2 text-xs">
+										<div class="flex items-center gap-2.5 min-w-0 flex-1">
+											<img
+												:src="'https://images.evetech.net/types/' + b.type_id + '/icon?size=32'"
+												data-default={ eveDefaultItemIconDataURI() }
+												class="h-7 w-7 shrink-0 rounded border border-slate-700 bg-slate-900 object-contain"
+												onerror="this.onerror=null;this.src=this.dataset.default;"
+											/>
+											<div class="min-w-0">
+												<div class="font-semibold text-white truncate" x-text="b.name"></div>
+												<div class="text-[10px] font-mono text-slate-400" x-text="'Portion size: ' + (b.portion_size || 1)"></div>
+											</div>
+										</div>
+										<div class="flex items-center gap-1.5 shrink-0">
+											<input
+												type="number"
+												min="1"
+												:step="b.portion_size || 1"
+												x-model.number="b.quantity"
+												class="w-24 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-right font-mono text-xs text-emerald-200 focus:border-amber-400 focus:outline-none"
+												aria-label="Quantity"
+											/>
+											<button
+												type="button"
+												@click="basket.splice(idx, 1)"
+												class="rounded px-1.5 py-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-200 cursor-pointer"
+												title="Remove item"
+											>✕</button>
+										</div>
+									</div>
+								</template>
+							</div>
+						</div>
+					</div>
+
+					<!-- TAB 2: PASTE CLIPBOARD -->
+					<div x-show="source === 'clipboard'" class="flex-1 flex flex-col gap-2">
+						<textarea
+							name="paste_text"
+							:disabled="source !== 'clipboard'"
+							x-model="pasteText"
+							rows="10"
+							placeholder="Paste from EVE Online Inventory / Ore Hold / Cargo (Ctrl+A -> Ctrl+C)&#10;Example:&#10;Veldspar&#9;10000&#10;Scordite&#9;5000&#10;Plagioclase&#9;3000"
+							class="w-full flex-1 rounded-xl border border-violet-400/30 bg-slate-950/80 p-3 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none resize-none"
+						></textarea>
+						<div class="text-[11px] text-slate-400">
+							{ i18n.L(ctx, "Blueprints (BPO/BPC) are automatically excluded since they cannot be reprocessed.", "Blueprint (BPO/BPC) otomatis dilewati karena tidak bisa di-reprocess.") }
+						</div>
+					</div>
+
+					<!-- TAB 3: EVE PLAYER HANGAR REPROCESSABLE ITEMS (SSO) -->
+					<div x-show="source === 'hangar'" class="flex-1 flex flex-col min-h-0 gap-2">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<input
+								type="text"
+								x-model="hangarQuery"
+								placeholder="Filter your hangar items..."
+								class="flex-1 min-w-[150px] rounded-lg border border-emerald-400/35 bg-slate-950/80 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+							/>
+							<span class="text-[11px] font-mono text-emerald-300" x-text="filteredHangarItems().length + ' reprocessable items'"></span>
+						</div>
+
+						<div class="flex-1 max-h-[245px] overflow-y-auto rounded-xl border border-emerald-400/25 bg-slate-950/65 divide-y divide-slate-800/75">
+							<div x-show="hangarLoading" class="p-6 text-center text-xs font-mono text-emerald-200">Loading your EVE SSO hangar items...</div>
+							<div x-show="!hangarLoading && filteredHangarItems().length === 0" class="p-6 text-center text-xs text-slate-400">
+								{ i18n.L(ctx, "No reprocessable items found in your hangar. Run Import Official CCP SDE in Settings or Sync Now in Pilot Hub.", "Tidak ada item reprocessable di hangar Anda. Jalankan Import Official CCP SDE di Settings atau Sync Now di Pilot Hub.") }
+							</div>
+							<template x-for="h in filteredHangarItems()" :key="h.type_id">
+								<div class="flex items-center justify-between gap-2 px-3 py-2 hover:bg-emerald-500/10 transition">
+									<div class="flex items-center gap-2.5 min-w-0">
+										<img
+											:src="'https://images.evetech.net/types/' + h.type_id + '/icon?size=32'"
+											data-default={ eveDefaultItemIconDataURI() }
+											class="h-7 w-7 shrink-0 rounded border border-slate-700 bg-slate-900 object-contain"
+											onerror="this.onerror=null;this.src=this.dataset.default;"
+										/>
+										<div class="min-w-0">
+											<div class="text-xs font-semibold text-white truncate" x-text="h.name"></div>
+											<div class="text-[10px] font-mono text-slate-400 truncate">
+												<span class="text-emerald-300 font-bold" x-text="Number(h.quantity).toLocaleString('en-US') + ' units'"></span>
+												<span> • </span>
+												<span x-text="h.group_name || h.category"></span>
+											</div>
+										</div>
+									</div>
+									<button
+										type="button"
+										@click="addHangarItemToBasket(h)"
+										class="shrink-0 rounded-md border border-amber-400/45 bg-amber-500/15 px-2 py-1 text-[10.5px] font-bold text-amber-100 hover:bg-amber-500/30 cursor-pointer transition"
+										title="Add this hangar item to Selected Items list"
+									>
+										+ Pick
+									</button>
+								</div>
+							</template>
+						</div>
+						<div class="text-[11px] text-emerald-200/80">
+							{ i18n.L(ctx, "Click Analyze Sell Raw vs Reprocess to evaluate ALL items above at once, or click + Pick to move specific items into Selected Items.", "Klik Analyze Sell Raw vs Reprocess untuk menghitung SEMUA item di atas sekaligus, atau klik + Pick untuk memilih item tertentu.") }
+						</div>
+					</div>
+				</div>
+
+				<!-- RIGHT CARD: Skills (EVE Player vs Manual), Facility, Tax & Pricing Mode -->
+				<div class="tactical-panel min-h-[390px] min-w-0 rounded-xl p-4 lg:col-span-6 flex flex-col justify-between gap-3">
+					<div class="space-y-3">
+						<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+							<div class="min-w-0">
+								<label class="block text-[10.5px] font-mono uppercase text-slate-400 mb-1">Trade Hub</label>
+								<select name="hub" class="w-full rounded-lg border border-slate-700 bg-slate-950/85 px-3 py-1.5 text-xs text-white">
+									for _, h := range domain.MajorTradeHubs {
+										<option value={ h.Key } selected?={ h.Key == settings.ActiveTradeHub().Key }>{ h.Name }</option>
+									}
+								</select>
+							</div>
+							<div class="min-w-0">
+								<label class="block text-[10.5px] font-mono uppercase text-slate-400 mb-1">Pricing &amp; Exit Strategy</label>
+								<select name="pricing_mode" class="w-full rounded-lg border border-amber-400/45 bg-slate-950/85 px-3 py-1.5 text-xs font-semibold text-amber-100">
+									<option value="immediate" selected?={ reproCfg.PricingMode == domain.ReprocessModeImmediate }>Immediate Sell (Highest Buy Order)</option>
+									<option value="sell_order" selected?={ reproCfg.PricingMode == domain.ReprocessModeSellOrder }>List Sell Order (Highest Net ISK)</option>
+									<option value="self_mfg" selected?={ reproCfg.PricingMode == domain.ReprocessModeSelfMfg }>Keep for Own Manufacturing (Save Buy Cost)</option>
+								</select>
+							</div>
+						</div>
+
+						<!-- Skill Source Toggle: EVE Player (SSO) vs Manual -->
+						<div class="rounded-xl border border-slate-800/90 bg-slate-950/55 p-3 space-y-2.5">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<span class="text-[10.5px] font-mono font-bold uppercase tracking-wider text-slate-300">
+									Reprocessing Skill Source
+								</span>
+								<div class="inline-flex rounded-lg border border-slate-700/80 bg-slate-900/90 p-0.5 text-[11px] font-mono font-semibold">
+									if mode.SSOConnected {
+										<button
+											type="button"
+											@click="setSkillMode('sso')"
+											:class="skillMode === 'sso' ? 'bg-emerald-500/30 text-emerald-100 border border-emerald-400/50' : 'text-slate-400 border border-transparent hover:text-white'"
+											class="rounded px-2.5 py-0.5 transition cursor-pointer max-w-[170px] truncate"
+											title={ "Use live EVE SSO skills for " + mode.CharacterName }
+										>
+											★ EVE Player
+										</button>
+									}
+									<button
+										type="button"
+										@click="setSkillMode('manual')"
+										:class="skillMode === 'manual' ? 'bg-violet-600/80 text-white border border-violet-400/50' : 'text-slate-400 border border-transparent hover:text-white'"
+										class="rounded px-2.5 py-0.5 transition cursor-pointer"
+									>
+										Manual
+									</button>
+								</div>
+							</div>
+
+							<!-- Skills Row (Always 2x2 on narrow, 4x1 on sm+) -->
+							<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+								<div class="min-w-0">
+									<label class="block text-[10px] font-mono uppercase text-slate-400 mb-1 truncate">Reprocessing</label>
+									<select name="reprocessing_skill" x-model.number="reprocessingSkill" :disabled="skillMode === 'sso'" class="w-full rounded-lg border border-slate-700 bg-slate-950/85 px-2 py-1.5 text-xs font-mono text-white disabled:opacity-75 disabled:border-emerald-500/40">
+										for lv := 0; lv <= 5; lv++ {
+											<option value={ fmt.Sprintf("%d", lv) }>Lv { fmt.Sprintf("%d", lv) }</option>
+										}
+									</select>
+								</div>
+								<div class="min-w-0">
+									<label class="block text-[10px] font-mono uppercase text-slate-400 mb-1 truncate">Efficiency</label>
+									<select name="efficiency_skill" x-model.number="efficiencySkill" :disabled="skillMode === 'sso'" class="w-full rounded-lg border border-slate-700 bg-slate-950/85 px-2 py-1.5 text-xs font-mono text-white disabled:opacity-75 disabled:border-emerald-500/40">
+										for lv := 0; lv <= 5; lv++ {
+											<option value={ fmt.Sprintf("%d", lv) }>Lv { fmt.Sprintf("%d", lv) }</option>
+										}
+									</select>
+								</div>
+								<div class="min-w-0">
+									<label class="block text-[10px] font-mono uppercase text-slate-400 mb-1 truncate">Ore Specific</label>
+									<select name="specific_ore_skill" x-model.number="specificOreSkill" :disabled="skillMode === 'sso'" class="w-full rounded-lg border border-slate-700 bg-slate-950/85 px-2 py-1.5 text-xs font-mono text-white disabled:opacity-75 disabled:border-emerald-500/40">
+										for lv := 0; lv <= 5; lv++ {
+											<option value={ fmt.Sprintf("%d", lv) }>Lv { fmt.Sprintf("%d", lv) }</option>
+										}
+									</select>
+								</div>
+								<div class="min-w-0">
+									<label class="block text-[10px] font-mono uppercase text-slate-400 mb-1 truncate">Scrapmetal</label>
+									<select name="scrapmetal_skill" x-model.number="scrapmetalSkill" :disabled="skillMode === 'sso'" class="w-full rounded-lg border border-slate-700 bg-slate-950/85 px-2 py-1.5 text-xs font-mono text-white disabled:opacity-75 disabled:border-emerald-500/40">
+										for lv := 0; lv <= 5; lv++ {
+											<option value={ fmt.Sprintf("%d", lv) }>Lv { fmt.Sprintf("%d", lv) }</option>
+										}
+									</select>
+								</div>
+							</div>
+						</div>
+
+						<!-- Facility Yield, Tax & Implant -->
+						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+							<div class="min-w-0">
+								<label class="block text-[10px] font-mono uppercase text-slate-400 mb-1 truncate">Facility Base Yield (%)</label>
+								<input
+									type="number"
+									step="0.1"
+									min="30"
+									max="65"
+									name="facility_base_yield_pct"
+									value={ fmt.Sprintf("%.1f", reproCfg.FacilityBaseYieldPct) }
+									class="w-full rounded-lg border border-slate-700 bg-slate-950/85 px-2.5 py-1.5 text-xs font-mono text-white"
+									title="NPC Station = 50%. Rigged Upwell Athanor/Tatara = 52%–55.6%."
+								/>
+							</div>
+							<div class="min-w-0">
+								<label class="block text-[10px] font-mono uppercase text-slate-400 mb-1 truncate">Reprocess Tax (%)</label>
+								<input
+									type="number"
+									step="0.1"
+									min="0"
+									max="20"
+									name="reprocess_tax_percent"
+									value={ fmt.Sprintf("%.1f", reproCfg.ReprocessTaxPercent) }
+									class="w-full rounded-lg border border-slate-700 bg-slate-950/85 px-2.5 py-1.5 text-xs font-mono text-white"
+									title="NPC Station: 5% minus 0.75% per Standing point (0% at 6.67 Standing)."
+								/>
+							</div>
+							<div class="min-w-0">
+								<label class="block text-[10px] font-mono uppercase text-slate-400 mb-1 truncate">Implant Bonus</label>
+								<select name="implant_percent" class="w-full rounded-lg border border-slate-700 bg-slate-950/85 px-2.5 py-1.5 text-xs font-mono text-white">
+									<option value="0" selected?={ reproCfg.ImplantPercent == 0 }>None (0%)</option>
+									<option value="1" selected?={ reproCfg.ImplantPercent == 1 }>RX-801 (+1%)</option>
+									<option value="2" selected?={ reproCfg.ImplantPercent == 2 }>RX-802 (+2%)</option>
+									<option value="4" selected?={ reproCfg.ImplantPercent == 4 }>RX-804 (+4%)</option>
+								</select>
+							</div>
+						</div>
+					</div>
+
+					<div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/80">
+						<div class="text-[11px] font-mono text-slate-400">
+							Fees: Broker { fmt.Sprintf("%.2f%%", reproCfg.BrokerFeePercent) } • Sales Tax { fmt.Sprintf("%.2f%%", reproCfg.SalesTaxPercent) }
+						</div>
+						<button
+							type="submit"
+							class="inline-flex items-center gap-2 rounded-lg border border-amber-400/60 bg-amber-500/25 px-4 py-2 text-xs font-bold text-amber-100 hover:bg-amber-500/35 transition cursor-pointer whitespace-nowrap"
+						>
+							<span id="reprocess-spin" class="htmx-indicator h-3.5 w-3.5 animate-spin rounded-full border-2 border-amber-300 border-t-transparent"></span>
+							<span>Analyze Sell Raw vs Reprocess</span>
+						</button>
+					</div>
+				</div>
+			</form>
+
+			<!-- Live Results Container -->
+			<div id="reprocess-results">
+				if initialRes != nil || initialErr != "" {
+					@ReprocessResultPartial(initialRes, initialErr)
+				}
+			</div>
+
+			<!-- BROWSE REPROCESSABLE ITEMS POPUP MODAL (Teleported to body, matching Marketplace & Manufacture) -->
+			<template x-teleport="body">
+				<div
+					x-cloak
+					x-show="browseModalOpen"
+					x-transition.opacity
+					class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/35 p-4 backdrop-blur-[2px]"
+					style="margin-top: 0;"
+				>
+					<div
+						@click.away="browseModalOpen = false"
+						class="tactical-panel flex h-[560px] max-h-[86vh] w-full max-w-2xl flex-col rounded-2xl p-5 shadow-2xl overflow-hidden"
+					>
+						<!-- Modal Header -->
+						<div class="flex shrink-0 items-center justify-between gap-3 border-b border-violet-400/25 pb-3">
+							<div>
+								<h3 class="text-base font-bold text-white">Browse Reprocessable Items</h3>
+								<p class="text-[11px] text-slate-300">
+									{ i18n.L(ctx, "Click + Add to add one or more items into your Reprocessing list.", "Klik + Add untuk menambahkan satu atau beberapa item ke daftar Reprocessing.") }
+								</p>
+							</div>
+							<button type="button" @click="browseModalOpen = false" class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer">✕</button>
+						</div>
+
+						<!-- Search & Category Filter Bar -->
+						<div class="flex shrink-0 flex-wrap items-center gap-2 py-3 border-b border-slate-800/80">
+							<input
+								type="text"
+								x-model="browseQuery"
+								@input.debounce.220ms="searchBrowse()"
+								placeholder="Search Veldspar, Scordite, modules, loot..."
+								class="flex-1 min-w-[180px] rounded-lg border border-violet-400/35 bg-slate-950/85 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+							/>
+							<div class="flex flex-wrap gap-1 text-[11px] font-semibold">
+								<button type="button" @click="browseCat = 'all'; searchBrowse()" :class="browseCat === 'all' ? 'bg-violet-600 text-white' : 'bg-slate-900 text-slate-300 hover:text-white'" class="rounded-md px-2.5 py-1 cursor-pointer transition">All</button>
+								<button type="button" @click="browseCat = 'asteroid'; searchBrowse()" :class="browseCat === 'asteroid' ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 text-slate-300 hover:text-white'" class="rounded-md px-2.5 py-1 cursor-pointer transition">Ore &amp; Ice</button>
+								<button type="button" @click="browseCat = 'module'; searchBrowse()" :class="browseCat === 'module' ? 'bg-sky-600 text-white' : 'bg-slate-900 text-slate-300 hover:text-white'" class="rounded-md px-2.5 py-1 cursor-pointer transition">Modules</button>
+								<button type="button" @click="browseCat = 'ship'; searchBrowse()" :class="browseCat === 'ship' ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-slate-300 hover:text-white'" class="rounded-md px-2.5 py-1 cursor-pointer transition">Ships</button>
+								<button type="button" @click="browseCat = 'charge'; searchBrowse()" :class="browseCat === 'charge' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-slate-300 hover:text-white'" class="rounded-md px-2.5 py-1 cursor-pointer transition">Ammo/Drones</button>
+							</div>
+						</div>
+
+						<!-- Scrollable Results Body -->
+						<div class="flex-1 min-h-0 overflow-y-auto py-2 pr-1 divide-y divide-slate-800/70">
+							<div x-show="browseLoading" class="flex h-full items-center justify-center text-xs font-mono text-sky-200">
+								Searching SDE reprocessing catalog...
+							</div>
+							<div x-show="!browseLoading && browseResults.length === 0" class="flex h-full items-center justify-center text-xs text-slate-400">
+								No reprocessable items matched this filter.
+							</div>
+							<template x-for="item in browseResults" :key="item.type_id">
+								<div class="flex items-center justify-between gap-3 py-2.5 px-2 hover:bg-violet-500/10 rounded-lg transition">
+									<div class="flex items-center gap-3 min-w-0">
+										<img
+											:src="'https://images.evetech.net/types/' + item.type_id + '/icon?size=64'"
+											data-default={ eveDefaultItemIconDataURI() }
+											:alt="item.name"
+											class="h-9 w-9 shrink-0 rounded-lg border border-slate-700 bg-slate-900 p-0.5 object-contain"
+											onerror="this.onerror=null;this.src=this.dataset.default;"
+										/>
+										<div class="min-w-0">
+											<div class="text-xs font-bold text-white truncate" x-text="item.name"></div>
+											<div class="mt-0.5 text-[10.5px] font-mono text-slate-400 truncate">
+												<span x-text="item.group_name || item.category"></span>
+												<span> • Portion: </span>
+												<span class="text-amber-200" x-text="item.portion_size || 1"></span>
+											</div>
+										</div>
+									</div>
+									<div class="flex items-center gap-2 shrink-0">
+										<span
+											x-show="basketQtyFor(item.type_id) > 0"
+											class="rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-200"
+											x-text="'In List: ' + basketQtyFor(item.type_id).toLocaleString('en-US')"
+										></span>
+										<button
+											type="button"
+											@click="addToBasket(item)"
+											class="rounded-lg border border-emerald-400/55 bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-100 hover:bg-emerald-500/35 cursor-pointer transition"
+										>
+											+ Add
+										</button>
+									</div>
+								</div>
+							</template>
+						</div>
+
+						<!-- Modal Footer -->
+						<div class="mt-3 flex shrink-0 items-center justify-between border-t border-slate-800 pt-3">
+							<div class="text-xs font-mono text-slate-300">
+								Selected: <strong class="text-amber-200" x-text="basket.length"></strong> items
+							</div>
+							<button
+								type="button"
+								@click="browseModalOpen = false"
+								class="rounded-lg border border-amber-400/55 bg-amber-500/25 px-4 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/35 cursor-pointer transition"
+							>
+								Done
+							</button>
+						</div>
+					</div>
+				</div>
+			</template>
+		</div>
+
+		<script>
+			function afReprocessWorkbench() {
+				let boot = {};
+				try {
+					const el = document.getElementById('af-reprocess-boot');
+					boot = el ? JSON.parse(el.textContent || '{}') : {};
+				} catch (_) {}
+				const ssoSkills = {
+					reprocessing: Number(boot.reprocessing_skill || 0),
+					efficiency: Number(boot.efficiency_skill || 0),
+					specific: Number(boot.specific_ore_skill || 0),
+					scrapmetal: Number(boot.scrapmetal_skill || 0),
+				};
+				return {
+					source: 'browse',
+					pasteText: '',
+					browseModalOpen: false,
+					browseQuery: '',
+					browseCat: 'all',
+					browseResults: [],
+					browseLoading: false,
+					browseLoadedOnce: false,
+					basket: [],
+
+					hangarItems: [],
+					hangarQuery: '',
+					hangarLoading: false,
+					hangarLoaded: false,
+
+					skillMode: boot.sso_connected && boot.using_sso_skills ? 'sso' : 'manual',
+					reprocessingSkill: ssoSkills.reprocessing,
+					efficiencySkill: ssoSkills.efficiency,
+					specificOreSkill: ssoSkills.specific,
+					scrapmetalSkill: ssoSkills.scrapmetal,
+
+					init() {
+						if (boot.sso_connected) {
+							this.loadHangarItems();
+						}
+					},
+
+					openBrowseModal() {
+						this.browseModalOpen = true;
+						if (!this.browseLoadedOnce) {
+							this.browseLoadedOnce = true;
+							this.searchBrowse();
+						}
+					},
+
+					switchToHangarTab() {
+						this.source = 'hangar';
+						if (!this.hangarLoaded && !this.hangarLoading) {
+							this.loadHangarItems();
+						}
+					},
+
+					setSkillMode(mode) {
+						this.skillMode = mode;
+						if (mode === 'sso') {
+							this.reprocessingSkill = ssoSkills.reprocessing;
+							this.efficiencySkill = ssoSkills.efficiency;
+							this.specificOreSkill = ssoSkills.specific;
+							this.scrapmetalSkill = ssoSkills.scrapmetal;
+						}
+					},
+
+					async searchBrowse() {
+						this.browseLoading = true;
+						try {
+							const params = new URLSearchParams({ q: this.browseQuery, category: this.browseCat });
+							const res = await fetch('/reprocess/search?' + params.toString());
+							const data = await res.json();
+							this.browseResults = data.items || [];
+						} catch (_) {
+							this.browseResults = [];
+						} finally {
+							this.browseLoading = false;
+						}
+					},
+
+					async loadHangarItems() {
+						this.hangarLoading = true;
+						try {
+							const res = await fetch('/reprocess/hangar-items');
+							const data = await res.json();
+							this.hangarItems = data.items || [];
+							this.hangarLoaded = true;
+						} catch (_) {
+							this.hangarItems = [];
+						} finally {
+							this.hangarLoading = false;
+						}
+					},
+
+					filteredHangarItems() {
+						const q = (this.hangarQuery || '').trim().toLowerCase();
+						if (!q) return this.hangarItems;
+						return this.hangarItems.filter((h) =>
+							(h.name || '').toLowerCase().includes(q) ||
+							(h.group_name || '').toLowerCase().includes(q) ||
+							(h.category || '').toLowerCase().includes(q)
+						);
+					},
+
+					basketQtyFor(typeID) {
+						const found = this.basket.find((b) => b.type_id === typeID);
+						return found ? Number(found.quantity || 0) : 0;
+					},
+
+					addToBasket(item) {
+						const step = Math.max(1, Number(item.portion_size) || 1);
+						const existing = this.basket.find((b) => b.type_id === item.type_id);
+						if (existing) {
+							existing.quantity = Number(existing.quantity || 0) + step;
+						} else {
+							this.basket.push({
+								type_id: item.type_id,
+								name: item.name,
+								portion_size: step,
+								quantity: step * (step >= 100 ? 10 : 1),
+							});
+						}
+					},
+
+					addHangarItemToBasket(h) {
+						const step = Math.max(1, Number(h.portion_size) || 1);
+						const existing = this.basket.find((b) => b.type_id === h.type_id);
+						if (existing) {
+							existing.quantity = Number(h.quantity || step);
+						} else {
+							this.basket.push({
+								type_id: h.type_id,
+								name: h.name,
+								portion_size: step,
+								quantity: Number(h.quantity || step),
+							});
+						}
+						this.source = 'browse';
+					},
+
+					basketAsPasteText() {
+						return this.basket
+							.filter((b) => Number(b.quantity) > 0)
+							.map((b) => b.name + '\t' + Math.floor(Number(b.quantity)))
+							.join('\n');
+					},
+				};
+			}
+		</script>
+	}
+}
+
+// ReprocessResultPartial renders the HTMX analysis summary, aggregated minerals, and per-item comparison table.
+templ ReprocessResultPartial(res *domain.ReprocessAnalysisResult, errMsg string) {
+	if errMsg != "" {
+		<div class="rounded-xl border border-rose-500/50 bg-rose-500/15 p-4 text-xs text-rose-200">
+			{ errMsg }
+		</div>
+	} else if res != nil {
+		<div class="space-y-4">
+			<!-- 4 Summary KPI Cards (Consistent Minimum Height) -->
+			<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+				<div class="tactical-panel min-h-[104px] rounded-xl p-4 flex flex-col justify-between">
+					<div class="text-[10px] font-mono uppercase tracking-wider text-sky-300/90">Sell All Raw ({ reprocessModeLabel(res.Settings.PricingMode) })</div>
+					<div class="mt-1 text-xl font-mono font-bold text-white">{ FormatISK(res.TotalRawISK) }</div>
+					<div class="mt-0.5 text-[11px] text-slate-400">{ res.Hub.Name } • Net after fees</div>
+				</div>
+				<div class="tactical-panel min-h-[104px] rounded-xl p-4 flex flex-col justify-between">
+					<div class="text-[10px] font-mono uppercase tracking-wider text-emerald-300/90">Optimal Mix (Best Per Item)</div>
+					<div class="mt-1 text-xl font-mono font-bold text-emerald-300">{ FormatISK(res.TotalOptimalISK) }</div>
+					<div class="mt-0.5 text-[11px] text-slate-400">Follow each item verdict below</div>
+				</div>
+				<div class="tactical-panel min-h-[104px] rounded-xl p-4 flex flex-col justify-between">
+					<div class="text-[10px] font-mono uppercase tracking-wider text-amber-300/90">Extra Profit vs Sell Raw</div>
+					<div class="mt-1 text-xl font-mono font-bold text-amber-200">
+						if res.TotalGainOverRawISK > 0 {
+							+{ FormatISK(res.TotalGainOverRawISK) }
+						} else {
+							{ FormatISK(res.TotalGainOverRawISK) }
+						}
+					</div>
+					<div class="mt-0.5 text-[11px] text-slate-400">Gain from reprocessing winners</div>
+				</div>
+				<div class="tactical-panel min-h-[104px] rounded-xl p-4 flex flex-col justify-between">
+					<div class="text-[10px] font-mono uppercase tracking-wider text-violet-300/90">Verdict Breakdown</div>
+					<div class="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs font-bold">
+						<span class="text-emerald-300">{ fmt.Sprintf("%d Reprocess", res.ReprocessWinsCount) }</span>
+						<span class="text-slate-600">•</span>
+						<span class="text-sky-300">{ fmt.Sprintf("%d Sell Raw", res.SellRawWinsCount) }</span>
+					</div>
+					<div class="mt-1 text-[11px] text-slate-400">
+						{ fmt.Sprintf("%d Equal", res.EqualCount) }
+						if res.SkippedBPCs > 0 {
+							<span> • { fmt.Sprintf("%d BPC skipped", res.SkippedBPCs) }</span>
+						}
+					</div>
+				</div>
+			</div>
+
+			<!-- Aggregated Minerals Output (from Reprocess Winners) -->
+			if len(res.AggregatedOutputs) > 0 {
+				<div class="tactical-panel rounded-xl p-4">
+					<div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+						<div class="text-xs font-bold text-emerald-200 uppercase tracking-wider font-mono">
+							Total Minerals Produced (from { fmt.Sprintf("%d", res.ReprocessWinsCount) } Reprocess Winners)
+						</div>
+						<div class="text-[11px] text-slate-400">
+							{ i18n.L(ctx, "Ready to sell or transfer directly into Manufacturing.", "Siap dijual atau langsung dipakai untuk Manufacturing.") }
+						</div>
+					</div>
+					<div class="flex flex-wrap gap-2">
+						for _, m := range res.AggregatedOutputs {
+							<div class="flex items-center gap-2 rounded-lg border border-emerald-400/25 bg-slate-950/75 px-2.5 py-1.5 text-xs">
+								<img
+									src={ EVEItemIconURL(m.MaterialTypeID, 32) }
+									alt={ m.MaterialName }
+									loading="lazy"
+									class="h-5 w-5 rounded object-contain"
+									onerror="this.style.display='none'"
+								/>
+								<span class="font-semibold text-white">{ m.MaterialName }</span>
+								<span class="font-mono font-bold text-emerald-300">{ formatUnitsLabel(m.OutputQty) }</span>
+								<span class="font-mono text-[10.5px] text-amber-200/90">({ FormatISK(m.TotalSellISK) })</span>
+							</div>
+						}
+					</div>
+				</div>
+			}
+
+			<!-- Per-Item Comparison Table -->
+			<div class="tactical-panel rounded-xl overflow-hidden">
+				<div class="overflow-x-auto">
+					<table class="w-full text-left text-xs">
+						<thead class="border-b border-violet-400/20 bg-slate-950/60 font-mono text-[10px] uppercase tracking-wider text-slate-400">
+							<tr>
+								<th class="px-4 py-3">Item &amp; Yield</th>
+								<th class="px-3 py-3 text-right">Sell Raw (Net)</th>
+								<th class="px-3 py-3 text-right">Reprocess (Net)</th>
+								<th class="px-3 py-3 text-center">Verdict</th>
+								<th class="px-3 py-3 text-right">Difference</th>
+								<th class="px-4 py-3 text-left">Produced Materials</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-slate-800/80">
+							for _, it := range res.Items {
+								<tr class="hover:bg-violet-500/5 transition">
+									<td class="px-4 py-3">
+										<div class="flex items-center gap-3">
+											<img
+												src={ EVEItemIconURL(it.TypeID, 64) }
+												data-default={ eveDefaultItemIconDataURI() }
+												alt={ it.Name }
+												loading="lazy"
+												class="h-9 w-9 shrink-0 rounded-lg border border-slate-700/90 bg-slate-900 p-0.5 object-contain"
+												onerror="this.onerror=null;this.src=this.dataset.default;"
+											/>
+											<div class="min-w-0">
+												<div class="font-semibold text-white text-sm truncate max-w-xs" title={ it.Name }>
+													<a href={ templ.SafeURL(fmt.Sprintf("/marketplace?q=%s&hub=%s", url.QueryEscape(it.Name), res.Hub.Key)) } class="hover:text-amber-200 transition">{ it.Name }</a>
+												</div>
+												<div class="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-400">
+													<span class="text-slate-200 font-semibold">{ formatUnitsLabel(it.Quantity) }</span>
+													<span>•</span>
+													<span>Yield { fmt.Sprintf("%.1f%%", it.EffectiveYieldPct) }</span>
+													if it.LeftoverQty > 0 {
+														<span class="rounded border border-amber-400/35 bg-amber-500/10 px-1 text-amber-200" title="Units left over below portion size">
+															Leftover: { fmt.Sprintf("%d", it.LeftoverQty) }
+														</span>
+													}
+												</div>
+											</div>
+										</div>
+									</td>
+									<td class="px-3 py-3 text-right font-mono whitespace-nowrap">
+										<div class="font-bold text-sky-200">{ FormatISK(it.ActiveRawISK) }</div>
+										<div class="text-[10px] text-slate-400">
+											Buy { FormatISK(it.RawUnitBuyISK) } / Sell { FormatISK(it.RawUnitSellISK) }
+										</div>
+									</td>
+									<td class="px-3 py-3 text-right font-mono whitespace-nowrap">
+										if it.Verdict == domain.VerdictNonReprocessable || it.Verdict == domain.VerdictInsufficientBatch {
+											<span class="text-slate-500">—</span>
+										} else {
+											<div class="font-bold text-emerald-300">{ FormatISK(it.ActiveReprocessISK) }</div>
+											<div class="text-[10px] text-slate-400">
+												Tax -{ FormatISK(it.ReprocessTaxISK) }
+											</div>
+										}
+									</td>
+									<td class="px-3 py-3 text-center whitespace-nowrap">
+										<span class={ "inline-block rounded border px-2 py-0.5 font-mono text-[10px] font-bold " + func() string {
+											_, cls := reprocessVerdictBadge(it.Verdict)
+											return cls
+										}() }>
+											{ func() string {
+												lbl, _ := reprocessVerdictBadge(it.Verdict)
+												return lbl
+											}() }
+										</span>
+									</td>
+									<td class="px-3 py-3 text-right font-mono whitespace-nowrap">
+										if it.Verdict == domain.VerdictNonReprocessable || it.Verdict == domain.VerdictInsufficientBatch {
+											<span class="text-slate-500">—</span>
+										} else if it.DeltaISK > 0 {
+											<div class="font-bold text-emerald-300">+{ FormatISK(it.DeltaISK) }</div>
+											<div class="text-[10px] text-emerald-400/90">+{ fmt.Sprintf("%.1f%%", it.DeltaPct) }</div>
+										} else if it.DeltaISK < 0 {
+											<div class="font-bold text-rose-300">{ FormatISK(it.DeltaISK) }</div>
+											<div class="text-[10px] text-rose-400/90">{ fmt.Sprintf("%.1f%%", it.DeltaPct) }</div>
+										} else {
+											<span class="text-slate-400">0 ISK</span>
+										}
+									</td>
+									<td class="px-4 py-3">
+										if len(it.Outputs) == 0 {
+											<span class="text-[11px] text-slate-500">{ it.VerdictNote }</span>
+										} else {
+											<div class="flex flex-wrap gap-1">
+												for _, o := range it.Outputs {
+													<span class="rounded border border-slate-700/80 bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
+														{ o.MaterialName }: <strong class="text-emerald-300">{ fmt.Sprintf("%d", o.OutputQty) }</strong>
+													</span>
+												}
+											</div>
+										}
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			</div>
+		</div>
+	}
+}

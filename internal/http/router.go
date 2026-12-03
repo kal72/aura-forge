@@ -74,6 +74,8 @@ func NewRouterWithAuth(svc *service.CopilotService, authSvc *service.AuthService
 			r.Get("/", h.HandleTacticalPage)
 			r.Get("/api/ships", h.HandleTacticalShips)
 			r.Get("/api/modules", h.HandleTacticalModules)
+			r.Get("/api/npcs", h.HandleTacticalNPCs)
+			r.Get("/api/skills", h.HandleTacticalSkills)
 			r.Get("/api/item-info", h.HandleTacticalItemInfo)
 			r.Post("/api/simulate", h.HandleTacticalSimulate)
 			r.Post("/api/import-eft", h.HandleTacticalImportEFT)
@@ -81,6 +83,11 @@ func NewRouterWithAuth(svc *service.CopilotService, authSvc *service.AuthService
 			r.Post("/api/fittings", h.HandleTacticalSaveFitting)
 			r.Delete("/api/fittings/{id}", h.HandleTacticalDeleteFitting)
 			r.Post("/api/duel", h.HandleTacticalDuel)
+			r.Post("/api/wave", h.HandleTacticalWave)
+			r.Get("/api/pve-sites", h.HandleTacticalListPVESites)
+			r.Post("/api/pve-sites", h.HandleTacticalSavePVESite)
+			r.Delete("/api/pve-sites/{id}", h.HandleTacticalDeletePVESite)
+			r.Post("/api/gank", h.HandleTacticalGank)
 			r.Post("/api/ai-audit", h.HandleTacticalAIAudit)
 			r.Post("/api/dscan", h.HandleTacticalDScan)
 			r.Post("/api/combat-log", h.HandleTacticalCombatLog)
@@ -155,6 +162,14 @@ func NewRouterWithAuth(svc *service.CopilotService, authSvc *service.AuthService
 		r.Route("/manufacture", func(r chi.Router) {
 			r.Get("/", h.HandleManufacturePage)
 			r.Post("/tree", h.HandleManufactureTree)
+		})
+
+		// Reprocessing & Profit Analyzer (Sell Raw vs Reprocess Minerals vs Own Manufacturing)
+		r.Route("/reprocess", func(r chi.Router) {
+			r.Get("/", h.HandleReprocessPage)
+			r.Get("/search", h.HandleReprocessSearch)
+			r.Get("/hangar-items", h.HandleReprocessHangarItems)
+			r.Post("/analyze", h.HandleReprocessAnalyze)
 		})
 
 		// Aura AI Level-4 Agentic Copilot (Optional OpenAI-Compatible API)

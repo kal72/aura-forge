@@ -60,6 +60,160 @@ func (r *SDERepo) SearchBlueprints(ctx context.Context, query, category string, 
 	return out, rows.Err()
 }
 
+// GetTypeMetaByIDs resolves a batch of EVE TypeIDs to their name, group_name, category, volume_m3, and portion_size from local sde_types.
+func (r *SDERepo) GetTypeMetaByIDs(ctx context.Context, typeIDs []int32) (map[int32]domain.SDEType, error) {
+	out := make(map[int32]domain.SDEType, len(typeIDs))
+	if len(typeIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `SELECT type_id, name, group_name, category, volume_m3, portion_size FROM sde_types WHERE type_id = ANY($1)`, typeIDs)
+	if err != nil {
+		return out, fmt.Errorf("batch querying sde_types metadata: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t domain.SDEType
+		if err := rows.Scan(&t.TypeID, &t.Name, &t.GroupName, &t.Category, &t.VolumeM3, &t.PortionSize); err == nil {
+			out[t.TypeID] = t
+		}
+	}
+	return out, rows.Err()
+}
+
+// UpsertReprocessMaterials bulk-upserts CCP SDE typeMaterials reprocessing outputs into PostgreSQL.
+func (r *SDERepo) UpsertReprocessMaterials(ctx context.Context, materials map[int32][]domain.SDEReprocessMaterial) error {
+	if len(materials) == 0 {
+		return nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("starting reprocess materials transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	const batchSize = 2500
+	touched := make([]int32, 0, len(materials))
+	flatType := make([]int32, 0, len(materials)*3)
+	flatMat := make([]int32, 0, len(materials)*3)
+	flatQty := make([]int32, 0, len(materials)*3)
+
+	for typeID, mats := range materials {
+		if typeID <= 0 || len(mats) == 0 {
+			continue
+		}
+		touched = append(touched, typeID)
+		for _, m := range mats {
+			if m.MaterialTypeID <= 0 || m.Quantity <= 0 {
+				continue
+			}
+			flatType = append(flatType, typeID)
+			flatMat = append(flatMat, m.MaterialTypeID)
+			flatQty = append(flatQty, int32(m.Quantity))
+		}
+	}
+
+	for start := 0; start < len(touched); start += batchSize {
+		end := start + batchSize
+		if end > len(touched) {
+			end = len(touched)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sde_reprocess_materials WHERE type_id = ANY($1::int[])`, touched[start:end]); err != nil {
+			return fmt.Errorf("clearing sde_reprocess_materials: %w", err)
+		}
+	}
+
+	for start := 0; start < len(flatType); start += batchSize {
+		end := start + batchSize
+		if end > len(flatType) {
+			end = len(flatType)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO sde_reprocess_materials (type_id, material_type_id, quantity)
+			SELECT * FROM UNNEST($1::int[], $2::int[], $3::int[])
+			ON CONFLICT (type_id, material_type_id) DO UPDATE SET
+				quantity = EXCLUDED.quantity
+		`, flatType[start:end], flatMat[start:end], flatQty[start:end]); err != nil {
+			return fmt.Errorf("bulk upserting sde_reprocess_materials: %w", err)
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
+// GetReprocessMaterials batch-loads reprocessing outputs for a list of EVE TypeIDs.
+func (r *SDERepo) GetReprocessMaterials(ctx context.Context, typeIDs []int32) (map[int32][]domain.SDEReprocessMaterial, error) {
+	out := make(map[int32][]domain.SDEReprocessMaterial)
+	if len(typeIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT type_id, material_type_id, quantity
+		FROM sde_reprocess_materials
+		WHERE type_id = ANY($1::int[])
+		ORDER BY type_id ASC, quantity DESC, material_type_id ASC
+	`, typeIDs)
+	if err != nil {
+		return out, fmt.Errorf("querying sde_reprocess_materials: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m domain.SDEReprocessMaterial
+		if err := rows.Scan(&m.TypeID, &m.MaterialTypeID, &m.Quantity); err == nil {
+			out[m.TypeID] = append(out[m.TypeID], m)
+		}
+	}
+	return out, rows.Err()
+}
+
+// CountReprocessMaterials returns how many distinct items have reprocessing data stored in PostgreSQL.
+func (r *SDERepo) CountReprocessMaterials(ctx context.Context) (int, error) {
+	var count int
+	if err := r.pool.QueryRow(ctx, `SELECT COUNT(DISTINCT type_id) FROM sde_reprocess_materials`).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// SearchReprocessableTypes searches items that exist in sde_reprocess_materials for the /reprocess Browse tab.
+func (r *SDERepo) SearchReprocessableTypes(ctx context.Context, query, category string, limit int) ([]domain.SDEType, error) {
+	if limit <= 0 || limit > 80 {
+		limit = 30
+	}
+	q := strings.TrimSpace(query)
+	cat := strings.ToLower(strings.TrimSpace(category))
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT t.type_id, t.name, t.group_name, t.category, t.volume_m3, t.portion_size
+		FROM sde_types t
+		WHERE EXISTS (SELECT 1 FROM sde_reprocess_materials rm WHERE rm.type_id = t.type_id)
+		  AND ($1 = '' OR LOWER(t.name) LIKE '%' || LOWER($1) || '%' OR LOWER(t.group_name) LIKE '%' || LOWER($1) || '%')
+		  AND (
+			$2 = '' OR $2 = 'all'
+			OR ($2 = 'asteroid' AND (LOWER(t.category) = 'asteroid' OR LOWER(t.group_name) LIKE '%ore%' OR LOWER(t.group_name) LIKE '%ice%'))
+			OR ($2 = 'module' AND (LOWER(t.category) = 'module' OR LOWER(t.group_name) LIKE '%rig%'))
+			OR ($2 = 'ship' AND LOWER(t.category) = 'ship')
+			OR ($2 = 'charge' AND (LOWER(t.category) = 'charge' OR LOWER(t.category) = 'drone'))
+		  )
+		ORDER BY
+			CASE WHEN LOWER(t.category) = 'asteroid' THEN 0 ELSE 1 END ASC,
+			t.name ASC
+		LIMIT $3
+	`, q, cat, limit)
+	if err != nil {
+		return nil, fmt.Errorf("searching reprocessable sde_types: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]domain.SDEType, 0, limit)
+	for rows.Next() {
+		var t domain.SDEType
+		if err := rows.Scan(&t.TypeID, &t.Name, &t.GroupName, &t.Category, &t.VolumeM3, &t.PortionSize); err == nil {
+			out = append(out, t)
+		}
+	}
+	return out, rows.Err()
+}
+
 // GetTypeNamesByIDs resolves a batch of EVE TypeIDs to human-readable names from local sde_types and sde_blueprints.
 func (r *SDERepo) GetTypeNamesByIDs(ctx context.Context, typeIDs []int32) (map[int32]string, error) {
 	out := make(map[int32]string, len(typeIDs))
@@ -820,6 +974,61 @@ func (r *SDERepo) GetTypeTraits(ctx context.Context, typeID int32) (*domain.Item
 	return &tr, nil
 }
 
+// SearchTacticalNPCs queries imported CCP SDE combat NPC ships (Category: NPC Entities / Entity)
+// with optional faction and name/group keyword filtering.
+func (r *SDERepo) SearchTacticalNPCs(ctx context.Context, faction, query string, limit int) ([]domain.SDEType, error) {
+	if limit <= 0 || limit > 80 {
+		limit = 40
+	}
+	faction = strings.ToLower(strings.TrimSpace(faction))
+	query = strings.TrimSpace(query)
+
+	factionClause := "TRUE"
+	switch faction {
+	case "sansha":
+		factionClause = "(LOWER(group_name) LIKE '%sansha%' OR LOWER(name) LIKE '%centi%' OR LOWER(name) LIKE '%centu%' OR LOWER(name) LIKE '%centa%')"
+	case "guristas":
+		factionClause = "(LOWER(group_name) LIKE '%guristas%' OR LOWER(name) LIKE '%pith%')"
+	case "serpentis":
+		factionClause = "(LOWER(group_name) LIKE '%serpentis%' OR LOWER(name) LIKE '%core%')"
+	case "angel":
+		factionClause = "(LOWER(group_name) LIKE '%angel%' OR LOWER(name) LIKE '%gist%')"
+	case "blood":
+		factionClause = "(LOWER(group_name) LIKE '%blood%' OR LOWER(name) LIKE '%corp%')"
+	case "triglavian":
+		factionClause = "(LOWER(group_name) LIKE '%triglavian%' OR LOWER(group_name) LIKE '%abyssal%' OR LOWER(name) LIKE '%damavik%' OR LOWER(name) LIKE '%kikimora%' OR LOWER(name) LIKE '%vedmak%')"
+	case "drone":
+		factionClause = "(LOWER(group_name) LIKE '%drone%')"
+	case "sleeper":
+		factionClause = "(LOWER(group_name) LIKE '%sleeper%' OR LOWER(group_name) LIKE '%drifter%')"
+	}
+
+	sqlStr := fmt.Sprintf(`
+		SELECT type_id, name, group_name, category, volume_m3, portion_size
+		FROM sde_types
+		WHERE LOWER(category) IN ('npc entities', 'entity')
+		  AND %s
+		  AND ($1 = '' OR LOWER(name) LIKE '%%' || LOWER($1) || '%%' OR LOWER(group_name) LIKE '%%' || LOWER($1) || '%%')
+		ORDER BY LENGTH(name) ASC, name ASC
+		LIMIT $2
+	`, factionClause)
+
+	rows, err := r.pool.Query(ctx, sqlStr, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]domain.SDEType, 0, limit)
+	for rows.Next() {
+		var t domain.SDEType
+		if err := rows.Scan(&t.TypeID, &t.Name, &t.GroupName, &t.Category, &t.VolumeM3, &t.PortionSize); err == nil {
+			out = append(out, t)
+		}
+	}
+	return out, rows.Err()
+}
+
 // SearchTacticalShips returns local SDE ship hulls filtered by hull class and search query (0 ESI calls).
 func (r *SDERepo) SearchTacticalShips(ctx context.Context, hullClass, query string, limit int) ([]domain.SDEType, error) {
 	if limit <= 0 || limit > 80 {
@@ -879,27 +1088,49 @@ func (r *SDERepo) SearchTacticalShips(ctx context.Context, hullClass, query stri
 }
 
 // SearchTacticalModules searches local sde_types for modules, rigs, drones, or charges (0 ESI calls).
+// Supports optional charge subtype notation such as "charge:laser", "charge:missile", "charge:hybrid",
+// "charge:projectile", "charge:cap", or "charge:script".
 func (r *SDERepo) SearchTacticalModules(ctx context.Context, slotKind, query string, limit int) ([]domain.SDEType, error) {
 	if limit <= 0 || limit > 80 {
-		limit = 30
+		limit = 36
 	}
-	slotKind = strings.ToLower(strings.TrimSpace(slotKind))
+	rawSlot := strings.ToLower(strings.TrimSpace(slotKind))
+	slotBase := rawSlot
+	subFilter := ""
+	if parts := strings.SplitN(rawSlot, ":", 2); len(parts) == 2 {
+		slotBase = strings.TrimSpace(parts[0])
+		subFilter = strings.TrimSpace(parts[1])
+	}
 	query = strings.TrimSpace(query)
 
-	filterClause := "LOWER(name) NOT LIKE '%blueprint%' AND LOWER(name) NOT LIKE '%skin%' AND LOWER(category) <> 'ship'"
-	switch slotKind {
+	filterClause := "LOWER(name) NOT LIKE '%blueprint%' AND LOWER(name) NOT LIKE '%skin%' AND LOWER(category) NOT IN ('ship', 'ships', 'blueprints', 'skins & apparel', 'skills')"
+	switch slotBase {
 	case "rig":
-		filterClause += " AND (LOWER(group_name) LIKE '%rig%' OR LOWER(name) LIKE '%small %' OR LOWER(name) LIKE '%medium %' OR LOWER(name) LIKE '%large %') AND LOWER(group_name) LIKE '%rig%'"
+		filterClause += " AND LOWER(category) IN ('rigs', 'rig')"
 	case "drone":
-		filterClause += " AND (LOWER(category) = 'drone' OR LOWER(group_name) LIKE '%drone%')"
+		filterClause += " AND LOWER(category) IN ('drones', 'drone')"
 	case "charge":
-		filterClause += " AND (LOWER(category) = 'charge' OR LOWER(group_name) LIKE '%missile%' OR LOWER(group_name) LIKE '%rocket%' OR LOWER(group_name) LIKE '%torpedo%' OR LOWER(group_name) LIKE '%charge%' OR LOWER(group_name) LIKE '%crystal%' OR LOWER(group_name) LIKE '%projectile%' OR LOWER(group_name) LIKE '%hybrid%')"
+		filterClause += " AND LOWER(category) IN ('ammunition', 'charge') AND LOWER(group_name) NOT LIKE 'structure %' AND LOWER(group_name) NOT LIKE '%command burst%' AND LOWER(group_name) NOT LIKE '%festival%'"
+		switch subFilter {
+		case "laser":
+			filterClause += " AND (LOWER(group_name) LIKE '%frequency crystal%' OR LOWER(group_name) LIKE '%laser crystal%')"
+		case "missile":
+			filterClause += " AND (LOWER(group_name) LIKE '%missile%' OR LOWER(group_name) LIKE '%rocket%' OR LOWER(group_name) LIKE '%torpedo%')"
+		case "hybrid":
+			filterClause += " AND (LOWER(group_name) LIKE '%hybrid%' OR LOWER(group_name) LIKE '%blaster%' OR LOWER(group_name) LIKE '%railgun%')"
+		case "projectile":
+			filterClause += " AND (LOWER(group_name) LIKE '%projectile%' OR LOWER(group_name) LIKE '%autocannon%' OR LOWER(group_name) LIKE '%artillery%')"
+		case "cap":
+			filterClause += " AND LOWER(group_name) = 'capacitor booster charge'"
+		case "script":
+			filterClause += " AND (LOWER(group_name) LIKE '%script%' OR LOWER(group_name) LIKE '%probe%' OR LOWER(group_name) = 'nanite repair paste')"
+		}
 	case "high":
-		filterClause += " AND (LOWER(group_name) LIKE '%turret%' OR LOWER(group_name) LIKE '%launcher%' OR LOWER(group_name) LIKE '%weapon%' OR LOWER(group_name) LIKE '%laser%' OR LOWER(group_name) LIKE '%railgun%' OR LOWER(group_name) LIKE '%blaster%' OR LOWER(group_name) LIKE '%projectile%' OR LOWER(group_name) LIKE '%neut%' OR LOWER(group_name) LIKE '%nosferatu%' OR LOWER(group_name) LIKE '%cloak%' OR LOWER(group_name) LIKE '%probe%' OR LOWER(group_name) LIKE '%tractor%' OR LOWER(group_name) LIKE '%salvager%' OR LOWER(group_name) LIKE '%mining%' OR LOWER(group_name) LIKE '%remote%')"
+		filterClause += " AND LOWER(category) IN ('modules', 'module') AND (LOWER(group_name) LIKE '%turret%' OR LOWER(group_name) LIKE '%launcher%' OR LOWER(group_name) LIKE '%weapon%' OR LOWER(group_name) LIKE '%laser%' OR LOWER(group_name) LIKE '%railgun%' OR LOWER(group_name) LIKE '%blaster%' OR LOWER(group_name) LIKE '%projectile%' OR LOWER(group_name) LIKE '%neut%' OR LOWER(group_name) LIKE '%nosferatu%' OR LOWER(group_name) LIKE '%cloak%' OR LOWER(group_name) LIKE '%probe%' OR LOWER(group_name) LIKE '%tractor%' OR LOWER(group_name) LIKE '%salvager%' OR LOWER(group_name) LIKE '%mining%' OR LOWER(group_name) LIKE '%remote%')"
 	case "mid":
-		filterClause += " AND (LOWER(group_name) LIKE '%shield%' OR LOWER(group_name) LIKE '%propulsion%' OR LOWER(group_name) LIKE '%afterburner%' OR LOWER(group_name) LIKE '%microwarp%' OR LOWER(group_name) LIKE '%capacitor%' OR LOWER(group_name) LIKE '%battery%' OR LOWER(group_name) LIKE '%recharger%' OR LOWER(group_name) LIKE '%webifier%' OR LOWER(group_name) LIKE '%scrambler%' OR LOWER(group_name) LIKE '%disruptor%' OR LOWER(group_name) LIKE '%tracking computer%' OR LOWER(group_name) LIKE '%sensor%' OR LOWER(group_name) LIKE '%ecm%' OR LOWER(group_name) LIKE '%painter%' OR LOWER(group_name) LIKE '%analyzer%' OR LOWER(group_name) LIKE '%cargo scanner%')"
+		filterClause += " AND LOWER(category) IN ('modules', 'module') AND (LOWER(group_name) LIKE '%shield%' OR LOWER(group_name) LIKE '%propulsion%' OR LOWER(group_name) LIKE '%afterburner%' OR LOWER(group_name) LIKE '%microwarp%' OR LOWER(group_name) LIKE '%capacitor%' OR LOWER(group_name) LIKE '%battery%' OR LOWER(group_name) LIKE '%recharger%' OR LOWER(group_name) LIKE '%webifier%' OR LOWER(group_name) LIKE '%scrambler%' OR LOWER(group_name) LIKE '%disruptor%' OR LOWER(group_name) LIKE '%tracking computer%' OR LOWER(group_name) LIKE '%sensor%' OR LOWER(group_name) LIKE '%ecm%' OR LOWER(group_name) LIKE '%painter%' OR LOWER(group_name) LIKE '%analyzer%' OR LOWER(group_name) LIKE '%cargo scanner%')"
 	case "low":
-		filterClause += " AND (LOWER(group_name) LIKE '%armor%' OR LOWER(group_name) LIKE '%damage control%' OR LOWER(group_name) LIKE '%gyrostabilizer%' OR LOWER(group_name) LIKE '%heat sink%' OR LOWER(group_name) LIKE '%magnetic field%' OR LOWER(group_name) LIKE '%ballistic control%' OR LOWER(group_name) LIKE '%drone damage%' OR LOWER(group_name) LIKE '%nanofiber%' OR LOWER(group_name) LIKE '%inertial%' OR LOWER(group_name) LIKE '%overdrive%' OR LOWER(group_name) LIKE '%expanded cargo%' OR LOWER(group_name) LIKE '%co-processor%' OR LOWER(group_name) LIKE '%reactor control%' OR LOWER(group_name) LIKE '%power diagnostic%' OR LOWER(group_name) LIKE '%capacitor power%' OR LOWER(group_name) LIKE '%capacitor flux%' OR LOWER(group_name) LIKE '%tracking enhancer%')"
+		filterClause += " AND LOWER(category) IN ('modules', 'module') AND (LOWER(group_name) LIKE '%armor%' OR LOWER(group_name) LIKE '%damage control%' OR LOWER(group_name) LIKE '%gyrostabilizer%' OR LOWER(group_name) LIKE '%heat sink%' OR LOWER(group_name) LIKE '%magnetic field%' OR LOWER(group_name) LIKE '%ballistic control%' OR LOWER(group_name) LIKE '%drone damage%' OR LOWER(group_name) LIKE '%nanofiber%' OR LOWER(group_name) LIKE '%inertial%' OR LOWER(group_name) LIKE '%overdrive%' OR LOWER(group_name) LIKE '%expanded cargo%' OR LOWER(group_name) LIKE '%co-processor%' OR LOWER(group_name) LIKE '%reactor control%' OR LOWER(group_name) LIKE '%power diagnostic%' OR LOWER(group_name) LIKE '%capacitor power%' OR LOWER(group_name) LIKE '%capacitor flux%' OR LOWER(group_name) LIKE '%tracking enhancer%')"
 	}
 
 	sqlStr := fmt.Sprintf(`

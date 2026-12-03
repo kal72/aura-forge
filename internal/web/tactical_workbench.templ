@@ -94,14 +94,8 @@ templ TacticalPage(data *service.TacticalViewData) {
 						</button>
 					</div>
 
-					<!-- Right: Fit Actions, Live Cost, Skill Profile -->
+					<!-- Right: Fit Actions & Skill Profile -->
 					<div class="flex flex-wrap items-center gap-1.5">
-						<!-- Live Trade Hub Fit Cost Pill (shown on wide 2XL screens to keep header single-row) -->
-						<div class="hidden 2xl:flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-xs font-mono">
-							<span class="text-[10px] text-amber-300/80 uppercase" x-text="(sim && sim.hub_name) || 'Jita 4-4'"></span>
-							<span class="font-bold text-amber-200" x-text="sim ? formatISK(sim.total_fit_cost_isk) : '...'"></span>
-						</div>
-
 						<!-- Unified Skill Profile Selector (All Skills 0-5, Max Alpha, + Original SSO Skills when connected) -->
 						<select
 							aria-label="Skill Profile"
@@ -122,6 +116,18 @@ templ TacticalPage(data *service.TacticalViewData) {
 								<option value="pilot_live" class="bg-slate-950 text-amber-300 font-bold" x-text="'★ EVE: ' + (ssoCharName || 'Original Skills')"></option>
 							</template>
 						</select>
+
+						if data.Mode.SSOEnabled && !data.Mode.SSOConnected && data.Mode.IsAdmin() {
+							<a
+								href="/auth/login"
+								hx-boost="false"
+								title="Connect EVE Online SSO to use your live character skills and wallet"
+								class="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/50 bg-sky-500/20 px-2.5 py-1 text-xs font-semibold text-sky-100 hover:bg-sky-500/30 hover:text-white shadow-[0_0_10px_rgba(56,189,248,0.22)] transition whitespace-nowrap"
+							>
+								<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-300 animate-pulse"></span>
+								<span>Login EVE</span>
+							</a>
+						}
 
 						<button
 							type="button"
@@ -165,6 +171,19 @@ templ TacticalPage(data *service.TacticalViewData) {
 				</div>
 			</header>
 
+			<!-- Global CCP EVE Online Downtime Banner -->
+			if data.Mode.ESIDowntime {
+				<div class="tac-shell px-3 pt-2.5">
+					<div class="flex items-center gap-2.5 rounded-xl border border-amber-400/55 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-100">
+						<span class="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-400 animate-pulse"></span>
+						<span>
+							<strong class="text-amber-200">EVE Online Server Downtime:</strong>
+							CCP Tranquility is currently in Daily Downtime or opening regional markets (11:00 UTC / 18:00 WIB). Cached data is shown where available — live ESI will resume shortly.
+						</span>
+					</div>
+				</div>
+			}
+
 			<!-- Floating Toast Notification -->
 			<div
 				x-show="toastMsg"
@@ -193,7 +212,7 @@ templ TacticalPage(data *service.TacticalViewData) {
 					<!-- TAB 1: CONTEXT-AWARE MODULE BROWSER -->
 					<div x-show="leftTab === 'modules'" class="flex flex-1 flex-col min-h-0">
 						<!-- Slot Filter Pills (including Ammo tab!) -->
-						<div class="flex flex-wrap gap-1 mb-2.5">
+						<div class="flex flex-wrap gap-1 mb-2">
 							<template x-for="sk in [{k:'high',l:'High'},{k:'mid',l:'Mid'},{k:'low',l:'Low'},{k:'rig',l:'Rig'},{k:'charge',l:'Ammo'},{k:'drone',l:'Drone'}]" :key="sk.k">
 								<button
 									type="button"
@@ -201,6 +220,19 @@ templ TacticalPage(data *service.TacticalViewData) {
 									:class="activeSlotFilter === sk.k ? 'border-amber-400/70 bg-amber-500/20 text-amber-200' : 'border-slate-700/70 bg-slate-900/50 text-slate-300 hover:border-slate-500'"
 									class="rounded-md border px-2 py-1 text-[10.5px] font-mono font-semibold uppercase cursor-pointer transition"
 									x-text="sk.l"
+								></button>
+							</template>
+						</div>
+
+						<!-- Ammo Sub-Type Filter Bar (Visible when Ammo tab is selected) -->
+						<div x-show="activeSlotFilter === 'charge'" class="flex flex-wrap gap-1 mb-2">
+							<template x-for="af in [{k:'all',l:'All'},{k:'laser',l:'Laser'},{k:'missile',l:'Missile'},{k:'hybrid',l:'Hybrid'},{k:'projectile',l:'Projectile'},{k:'cap',l:'Cap Booster'},{k:'script',l:'Script/Paste'}]" :key="af.k">
+								<button
+									type="button"
+									@click="ammoTypeFilter = af.k; fetchModules()"
+									:class="ammoTypeFilter === af.k ? 'border-sky-400/70 bg-sky-500/20 text-sky-200' : 'border-slate-700/60 bg-slate-950/60 text-slate-400 hover:text-slate-200'"
+									class="rounded px-1.5 py-0.5 text-[9.5px] font-mono font-semibold border cursor-pointer transition"
+									x-text="af.l"
 								></button>
 							</template>
 						</div>
@@ -227,31 +259,40 @@ templ TacticalPage(data *service.TacticalViewData) {
 							<template x-for="mod in moduleResults" :key="mod.type_id">
 								<div
 									draggable="true"
+									@dblclick="equipModuleToSlot(mod, activeSlotFilter)"
 									@mouseenter="startGhostPreview(mod)"
 									@mouseleave="clearGhostPreview()"
 									@dragstart="clearGhostPreview(); onDragStartModule(mod, $event)"
 									@dragend="draggingModule = null; dragOverSlotKey = ''"
-									class="group flex items-center gap-2.5 rounded-xl border border-slate-700/60 bg-slate-950/55 p-2 hover:border-amber-400/55 hover:bg-slate-900/85 transition cursor-grab active:cursor-grabbing"
+									:title="mod.name + ' (' + mod.group_name + ') — Double-click or drag to fit'"
+									:class="draggingModule && draggingModule.type_id === mod.type_id ? 'opacity-45 border-amber-400/70 scale-[0.98]' : ''"
+									class="group flex flex-col gap-1.5 rounded-xl border border-slate-700/60 bg-slate-950/55 p-2 hover:border-amber-400/55 hover:bg-slate-900/85 transition cursor-grab active:cursor-grabbing"
 								>
-									<img :src="itemIconURL(mod.type_id)" :alt="mod.name" class="h-8 w-8 shrink-0 rounded-lg border border-slate-700/80 bg-slate-900 object-contain"/>
-									<div class="min-w-0 flex-1">
-										<div class="truncate text-xs font-semibold text-white group-hover:text-amber-200" x-text="mod.name"></div>
-										<div class="truncate text-[10px] text-slate-400" x-text="mod.group_name"></div>
+									<!-- Row 1: Icon + Full Unclipped Module Name -->
+									<div class="flex items-start gap-2.5">
+										<img draggable="false" :src="itemIconURL(mod.type_id)" :alt="mod.name" class="mt-0.5 h-7 w-7 shrink-0 rounded-lg border border-slate-700/80 bg-slate-900 object-contain"/>
+										<div class="min-w-0 flex-1 text-xs font-semibold leading-snug text-white group-hover:text-amber-200 break-words" x-text="mod.name"></div>
 									</div>
-									<button
-										type="button"
-										@click.stop="openItemInfo(mod.type_id, mod)"
-										title="Show full EVE module specifications"
-										class="shrink-0 rounded-lg border border-sky-400/35 bg-sky-500/10 px-1.5 py-1 text-[10.5px] font-bold text-sky-200 hover:bg-sky-500/25 transition cursor-pointer"
-									>
-										ⓘ
-									</button>
-									<button
-										type="button"
-										@click="equipModuleToSlot(mod, activeSlotFilter)"
-										class="shrink-0 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[10.5px] font-bold text-emerald-200 hover:bg-emerald-500/30 transition cursor-pointer"
-										x-text="activeSlotFilter === 'charge' ? '+ Load' : '+ Fit'"
-									></button>
+									<!-- Row 2: Group Name (left) + Show Info & Fit/Load Actions (right) -->
+									<div class="flex items-center justify-between gap-2 pl-9">
+										<div class="min-w-0 truncate text-[10px] text-slate-400" x-text="mod.group_name"></div>
+										<div class="flex items-center gap-1 shrink-0">
+											<button
+												type="button"
+												@click.stop="openItemInfo(mod.type_id, mod)"
+												title="Show full EVE module specifications"
+												class="rounded-md border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 text-[10.5px] font-bold text-sky-200 hover:bg-sky-500/25 transition cursor-pointer"
+											>
+												ⓘ
+											</button>
+											<button
+												type="button"
+												@click.stop="equipModuleToSlot(mod, activeSlotFilter)"
+												class="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-bold text-emerald-200 hover:bg-emerald-500/30 transition cursor-pointer"
+												x-text="activeSlotFilter === 'charge' ? '+ Load' : '+ Fit'"
+											></button>
+										</div>
+									</div>
 								</div>
 							</template>
 							<div x-show="!loadingModules && moduleResults.length === 0" class="py-8 text-center text-xs text-slate-400">
@@ -354,7 +395,15 @@ templ TacticalPage(data *service.TacticalViewData) {
 								aria-label="Fitting Name"
 							/>
 						</div>
-						<div class="flex items-center gap-2">
+						<div class="flex flex-wrap items-center gap-2">
+							<!-- Live Trade Hub Fit Cost Pill -->
+							<div
+								title="Estimated total fit cost at active Trade Hub"
+								class="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-0.5 text-xs font-mono whitespace-nowrap"
+							>
+								<span class="text-[10px] text-amber-300/80 uppercase" x-text="(sim && sim.hub_name) || 'Jita 4-4'"></span>
+								<span class="font-bold text-amber-200" x-text="sim ? formatISK(sim.total_fit_cost_isk) : '...'"></span>
+							</div>
 							<select x-model="fit.tag" class="rounded-lg border border-slate-700 bg-slate-900/90 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:outline-none">
 								<option value="PvE">PvE</option>
 								<option value="PvP">PvP</option>
@@ -609,93 +658,141 @@ templ TacticalPage(data *service.TacticalViewData) {
 						</div>
 					</div>
 
-					<!-- MODE 2: INTERACTIVE 2D TACTICAL RANGE & ORBIT RADAR SANDBOX -->
-					<div x-show="activeMode === 'radar'" class="tactical-panel flex flex-col rounded-2xl p-4">
-						<div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-							<div>
-								<h2 class="text-sm font-bold text-white">Interactive 2D Tactical Range &amp; Orbit Radar</h2>
-								<p class="text-[11px] text-slate-300">Drag the red target blip across Optimal, Falloff, Scram (9 km), and Disruptor (24 km) rings to test live Applied DPS.</p>
+					<!-- MODE 2: COMBAT ARENA (SEPARATE CARDS: 2D RANGE RADAR + 1v1 FIT-VS-FIT DUEL & TACTICAL ADVISOR) -->
+					<div x-show="activeMode === 'radar'" class="flex flex-col gap-3">
+						<!-- CARD 1: INTERACTIVE 2D TACTICAL RANGE & ORBIT RADAR (STANDALONE CARD) -->
+						<div class="tactical-panel flex flex-col rounded-2xl p-4">
+							<div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+								<div class="min-w-0">
+									<div class="flex flex-wrap items-center gap-2">
+										<h2 class="text-sm font-bold text-white">Interactive 2D Tactical Range &amp; Orbit Radar</h2>
+										<button
+											type="button"
+											@click="openLiveArenaModal(false)"
+											class="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/60 bg-sky-500/20 px-2.5 py-0.5 text-[11px] font-bold text-sky-100 hover:bg-sky-500/35 hover:text-white shadow-[0_0_12px_rgba(56,189,248,0.25)] cursor-pointer transition whitespace-nowrap"
+											title="Open widescreen 60 fps Real-Time Flight & Combat Sandbox"
+										>
+											<span class="h-1.5 w-1.5 rounded-full bg-sky-300 animate-pulse"></span>
+											<span>▶ Live 60fps Sandbox</span>
+										</button>
+									</div>
+									<p class="mt-0.5 text-[11px] text-slate-300">Drag the red target blip across Optimal, Falloff, Scram (9 km), and Disruptor (24 km) rings to test live Applied DPS.</p>
+								</div>
+								<div class="ml-auto flex items-center gap-2 shrink-0">
+									<div class="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-center">
+										<div class="text-[9.5px] font-mono uppercase text-emerald-300">Applied DPS</div>
+										<div class="text-base font-mono font-extrabold text-white" x-text="radarAppliedDPS().dps"></div>
+									</div>
+									<div class="rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-center">
+										<div class="text-[9.5px] font-mono uppercase text-sky-300">Hit Quality</div>
+										<div class="text-base font-mono font-extrabold text-white" x-text="radarAppliedDPS().hitPct + '%'"></div>
+									</div>
+									<div class="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-center">
+										<div class="text-[9.5px] font-mono uppercase text-amber-300">Est. TTK</div>
+										<div class="text-base font-mono font-extrabold text-white" x-text="radarAppliedDPS().ttk"></div>
+									</div>
+								</div>
 							</div>
-							<div class="flex items-center gap-2">
-								<div class="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-center">
-									<div class="text-[9.5px] font-mono uppercase text-emerald-300">Applied DPS</div>
-									<div class="text-base font-mono font-extrabold text-white" x-text="radarAppliedDPS().dps"></div>
+
+							<div class="tac-radar-box overflow-hidden rounded-xl border border-violet-500/30 bg-slate-950/85">
+								<canvas
+									x-ref="radarCanvas"
+									@pointerdown="handleRadarPointer($event, true)"
+									@pointermove="handleRadarPointer($event, false)"
+									@pointerup="radarDragging = false"
+									@pointerleave="radarDragging = false"
+									class="h-full w-full cursor-crosshair touch-none"
+								></canvas>
+							</div>
+
+							<!-- Interactive Target Sliders -->
+							<div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+								<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2.5">
+									<div class="flex justify-between text-[11px] font-mono mb-1">
+										<span class="text-slate-300">Target Distance</span>
+										<span class="text-amber-300 font-bold" x-text="radarTargetDistKM + ' km'"></span>
+									</div>
+									<input type="range" min="1" max="60" x-model.number="radarTargetDistKM" class="w-full accent-amber-400"/>
 								</div>
-								<div class="rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-center">
-									<div class="text-[9.5px] font-mono uppercase text-sky-300">Hit Quality</div>
-									<div class="text-base font-mono font-extrabold text-white" x-text="radarAppliedDPS().hitPct + '%'"></div>
+								<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2.5">
+									<div class="flex justify-between text-[11px] font-mono mb-1">
+										<span class="text-slate-300">Target Orbit Speed</span>
+										<span class="text-sky-300 font-bold" x-text="radarTargetSpeedMS + ' m/s'"></span>
+									</div>
+									<input type="range" min="0" max="1500" step="25" x-model.number="radarTargetSpeedMS" class="w-full accent-sky-400"/>
 								</div>
-								<div class="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-center">
-									<div class="text-[9.5px] font-mono uppercase text-amber-300">Est. TTK</div>
-									<div class="text-base font-mono font-extrabold text-white" x-text="radarAppliedDPS().ttk"></div>
+								<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2.5">
+									<div class="flex justify-between text-[11px] font-mono mb-1">
+										<span class="text-slate-300">Target Signature</span>
+										<span class="text-violet-300 font-bold" x-text="radarTargetSigM + ' m'"></span>
+									</div>
+									<input type="range" min="30" max="400" step="5" x-model.number="radarTargetSigM" class="w-full accent-violet-400"/>
 								</div>
+							</div>
+
+							<!-- Synced Applied DPS vs Distance (0–80 km) SVG Area Chart -->
+							<div class="mt-3 rounded-xl border border-sky-400/25 bg-slate-950/75 p-2.5">
+								<div class="flex items-center justify-between text-[10.5px] font-mono mb-1">
+									<span class="text-sky-300 font-bold uppercase">Applied DPS vs Distance (0–80 km)</span>
+									<span class="text-amber-300" x-text="'Crosshair synced to Radar: ' + radarTargetDistKM + ' km'"></span>
+								</div>
+								<svg viewBox="0 0 560 128" class="w-full h-32" x-html="rangeCurveSVG()"></svg>
 							</div>
 						</div>
 
-						<div class="tac-radar-box overflow-hidden rounded-xl border border-violet-500/30 bg-slate-950/85">
-							<canvas
-								x-ref="radarCanvas"
-								@pointerdown="handleRadarPointer($event, true)"
-								@pointermove="handleRadarPointer($event, false)"
-								@pointerup="radarDragging = false"
-								@pointerleave="radarDragging = false"
-								class="h-full w-full cursor-crosshair touch-none"
-							></canvas>
-						</div>
-
-						<!-- Interactive Target Sliders -->
-						<div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2.5">
-								<div class="flex justify-between text-[11px] font-mono mb-1">
-									<span class="text-slate-300">Target Distance</span>
-									<span class="text-amber-300 font-bold" x-text="radarTargetDistKM + ' km'"></span>
-								</div>
-								<input type="range" min="1" max="60" x-model.number="radarTargetDistKM" class="w-full accent-amber-400"/>
-							</div>
-							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2.5">
-								<div class="flex justify-between text-[11px] font-mono mb-1">
-									<span class="text-slate-300">Target Orbit Speed</span>
-									<span class="text-sky-300 font-bold" x-text="radarTargetSpeedMS + ' m/s'"></span>
-								</div>
-								<input type="range" min="0" max="1500" step="25" x-model.number="radarTargetSpeedMS" class="w-full accent-sky-400"/>
-							</div>
-							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2.5">
-								<div class="flex justify-between text-[11px] font-mono mb-1">
-									<span class="text-slate-300">Target Signature</span>
-									<span class="text-violet-300 font-bold" x-text="radarTargetSigM + ' m'"></span>
-								</div>
-								<input type="range" min="30" max="400" step="5" x-model.number="radarTargetSigM" class="w-full accent-violet-400"/>
-							</div>
-						</div>
-
-						<!-- Synced Applied DPS vs Distance (0–80 km) SVG Area Chart -->
-						<div class="mt-3 rounded-xl border border-sky-400/25 bg-slate-950/75 p-2.5">
-							<div class="flex items-center justify-between text-[10.5px] font-mono mb-1">
-								<span class="text-sky-300 font-bold uppercase">Applied DPS vs Distance (0–80 km)</span>
-								<span class="text-amber-300" x-text="'Crosshair synced to Radar: ' + radarTargetDistKM + ' km'"></span>
-							</div>
-							<svg viewBox="0 0 560 128" class="w-full h-32" x-html="rangeCurveSVG()"></svg>
-						</div>
-
-						<!-- PHASE 3: SECOND-BY-SECOND 1v1 DUEL & BOSS TIMELINE SCRUBBER -->
-						<div class="mt-4 border-t border-violet-500/25 pt-4">
+						<!-- CARD 2: 1v1 & FIT-VS-FIT DUEL SIMULATOR + AUTO TACTICAL ADVISOR -->
+						<div class="tactical-panel flex flex-col rounded-2xl p-4">
 							<div class="flex flex-wrap items-center justify-between gap-2 mb-3">
 								<div>
-									<h3 class="text-xs font-bold uppercase tracking-wider text-amber-300">1v1 Duel &amp; Boss Combat Timeline (180s)</h3>
-									<p class="text-[11px] text-slate-300">Simulate second-by-second Shield/Armor/Capacitor survival against PvE bosses or PvP archetypes.</p>
+									<div class="flex items-center gap-2">
+										<h3 class="text-xs font-bold uppercase tracking-wider text-amber-300">1v1 &amp; Fit-vs-Fit Duel Simulator (180s)</h3>
+										<span x-show="duelResult && duelResult.is_fit_vs_fit" class="rounded border border-violet-400/50 bg-violet-500/20 px-1.5 py-0.5 text-[9.5px] font-mono font-bold text-violet-200 uppercase">Fit-vs-Fit</span>
+									</div>
+									<p class="text-[11px] text-slate-300">Simulate 3-layer Shield/Armor/Hull &amp; Capacitor survival against PvE bosses, your own Saved Fits, or any pasted enemy EFT fit.</p>
 								</div>
-								<button
-									type="button"
-									@click="runDuelSim()"
-									:disabled="duelRunning"
-									class="rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 cursor-pointer transition disabled:opacity-50"
-								>
-									<span x-text="duelRunning ? 'Simulating...' : 'Run 1v1 Simulation'"></span>
-								</button>
+								<div class="flex items-center gap-1.5">
+									<!-- Opponent Source Mode Switcher -->
+									<div class="flex items-center rounded-lg border border-slate-700/80 bg-slate-950/80 p-0.5 text-[10.5px] font-semibold">
+										<button
+											type="button"
+											@click="duelOpponentMode = 'preset'; runDuelSim()"
+											:class="duelOpponentMode === 'preset' ? 'bg-rose-600 text-white' : 'text-slate-300 hover:text-white'"
+											class="rounded-md px-2 py-1 transition cursor-pointer"
+										>Presets</button>
+										<button
+											type="button"
+											@click="duelOpponentMode = 'saved'"
+											:class="duelOpponentMode === 'saved' ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'"
+											class="rounded-md px-2 py-1 transition cursor-pointer"
+										>Saved Fits</button>
+										<button
+											type="button"
+											@click="duelOpponentMode = 'eft'"
+											:class="duelOpponentMode === 'eft' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'"
+											class="rounded-md px-2 py-1 transition cursor-pointer"
+										>Paste EFT</button>
+									</div>
+									<button
+										type="button"
+										@click="runDuelSim()"
+										:disabled="duelRunning"
+										class="rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 cursor-pointer transition disabled:opacity-50"
+									>
+										<span x-text="duelRunning ? 'Simulating...' : 'Run Simulation'"></span>
+									</button>
+									<button
+										type="button"
+										@click="openLiveArenaModal(true)"
+										title="Launch widescreen 60 fps Live Sandbox against this exact opponent"
+										class="rounded-lg border border-sky-400/55 bg-sky-500/20 px-2.5 py-1.5 text-xs font-bold text-sky-100 hover:bg-sky-500/35 cursor-pointer transition"
+									>
+										▶ Fight Live
+									</button>
+								</div>
 							</div>
 
-							<!-- Opponent Archetype Chips + EWAR Toggles -->
-							<div class="flex flex-wrap items-center gap-1.5 mb-3">
+							<!-- Mode A: Built-in PvE/PvP Preset Chips -->
+							<div x-show="duelOpponentMode === 'preset'" class="flex flex-wrap items-center gap-1.5 mb-3">
 								<template x-for="op in duelOpponents" :key="op.key">
 									<button
 										type="button"
@@ -706,6 +803,55 @@ templ TacticalPage(data *service.TacticalViewData) {
 									></button>
 								</template>
 							</div>
+
+							<!-- Mode B: Saved Fits & Starter Doctrines (Fit-vs-Fit) -->
+							<div x-show="duelOpponentMode === 'saved'" class="mb-3 space-y-2">
+								<div class="flex flex-wrap items-center gap-1.5">
+									<template x-for="sf in savedFittings" :key="'duel-sf-' + sf.id">
+										<button
+											type="button"
+											@click="selectDuelSavedFit(sf)"
+											:class="duelOpponentSavedID === ('saved-' + sf.id) ? 'border-violet-400 bg-violet-500/25 text-white' : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-violet-400/60'"
+											class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition"
+											x-text="sf.name + ' (' + sf.ship_name + ')'"
+										></button>
+									</template>
+									<template x-for="pr in presets" :key="'duel-pr-' + pr.key">
+										<button
+											type="button"
+											@click="selectDuelDoctrineFit(pr)"
+											:class="duelOpponentSavedID === ('doc-' + pr.key) ? 'border-emerald-400 bg-emerald-500/20 text-white' : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-emerald-400/60'"
+											class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition"
+											x-text="'Doctrine: ' + pr.ship_name"
+										></button>
+									</template>
+								</div>
+							</div>
+
+							<!-- Mode C: Paste Enemy EFT / zKillboard Fit -->
+							<div x-show="duelOpponentMode === 'eft'" class="mb-3 space-y-2">
+								<textarea
+									x-model="duelOpponentEFT"
+									rows="4"
+									placeholder="[Caracal, Enemy RLML]&#10;Ballistic Control System II&#10;Rapid Light Missile Launcher II, Scourge Fury Light Missile&#10;..."
+									class="w-full rounded-xl border border-slate-700 bg-slate-950/85 p-2.5 text-[11px] font-mono text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+								></textarea>
+								<div class="flex items-center justify-between gap-2">
+									<span class="text-[10.5px] text-slate-400">Paste any EVE EFT block to run symmetric 3-layer Fit-vs-Fit combat.</span>
+									<button
+										type="button"
+										@click="runDuelSim()"
+										:disabled="duelRunning || !duelOpponentEFT.trim()"
+										class="rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1 text-xs font-bold text-sky-100 hover:bg-sky-500/30 cursor-pointer transition disabled:opacity-50"
+									>
+										Fight This EFT
+									</button>
+								</div>
+							</div>
+
+							<div x-show="duelError" class="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs text-rose-200" x-text="duelError"></div>
+
+							<!-- EWAR Toggles & Engagement Range Slider -->
 							<div class="flex flex-wrap items-center gap-3 mb-3 text-[11px] font-mono">
 								<label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
 									<input type="checkbox" x-model="duelEnemyWeb" @change="runDuelSim()" class="accent-sky-400"/>
@@ -713,7 +859,7 @@ templ TacticalPage(data *service.TacticalViewData) {
 								</label>
 								<label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
 									<input type="checkbox" x-model="duelEnemyScram" @change="runDuelSim()" class="accent-amber-400"/>
-									<span>Enemy Scram</span>
+									<span>Enemy Scram (MWD Off)</span>
 								</label>
 								<label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-200">
 									<input type="checkbox" x-model="duelEnemyNeut" @change="runDuelSim()" class="accent-rose-400"/>
@@ -723,6 +869,44 @@ templ TacticalPage(data *service.TacticalViewData) {
 									<span class="text-slate-400">Range:</span>
 									<input type="range" min="2" max="50" x-model.number="duelRangeKM" @change="runDuelSim()" class="w-24 accent-amber-400"/>
 									<span class="text-amber-300 font-bold" x-text="duelRangeKM + ' km'"></span>
+								</div>
+							</div>
+
+							<!-- Auto Tactical Advisor: Sweet-Spot Range Map (2–46 km) -->
+							<div x-show="duelResult && duelResult.advisor" class="mb-3 rounded-xl border border-violet-400/35 bg-slate-950/75 p-3">
+								<div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+									<div class="flex items-center gap-2">
+										<span class="text-[10.5px] font-mono font-bold uppercase tracking-wider text-violet-300">Auto Tactical Advisor</span>
+										<span class="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-mono text-emerald-200" x-text="'Sweet Spot: ' + (duelResult && duelResult.advisor ? duelResult.advisor.sweet_spot_label : '—')"></span>
+										<span x-show="duelResult && duelResult.advisor && duelResult.advisor.danger_zone !== 'None'" class="rounded border border-rose-400/35 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-mono text-rose-200" x-text="'Danger: ' + (duelResult && duelResult.advisor ? duelResult.advisor.danger_zone : '')"></span>
+									</div>
+									<button
+										type="button"
+										@click="if (duelResult && duelResult.advisor) { duelRangeKM = duelResult.advisor.best_range_km; runDuelSim(); }"
+										class="rounded-md border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-mono font-bold text-emerald-200 hover:bg-emerald-500/30 cursor-pointer transition"
+										x-text="'Jump to Best (' + (duelResult && duelResult.advisor ? duelResult.advisor.best_range_km : 18) + ' km)'"
+									></button>
+								</div>
+								<p class="text-[11px] text-slate-200 mb-2" x-text="duelResult && duelResult.advisor ? duelResult.advisor.headline : ''"></p>
+								<!-- Clickable 10-Range Sweet-Spot Strip -->
+								<div class="grid grid-cols-5 sm:grid-cols-10 gap-1 text-center font-mono text-[9.5px]">
+									<template x-for="sp in (duelResult && duelResult.advisor ? duelResult.advisor.points : [])" :key="'sw-' + sp.range_km">
+										<button
+											type="button"
+											@click="duelRangeKM = sp.range_km; runDuelSim()"
+											:title="sp.range_km + ' km — ' + sp.verdict + ' (You: ' + sp.pilot_applied_dps + ' DPS, Enemy: ' + sp.enemy_applied_dps + ' DPS, HP left: ' + sp.remaining_hp_pct + '%)'"
+											:class="{
+												'border-emerald-400/70 bg-emerald-500/25 text-emerald-100': sp.verdict === 'VICTORY',
+												'border-amber-400/60 bg-amber-500/20 text-amber-100': sp.verdict === 'STALEMATE',
+												'border-rose-400/60 bg-rose-500/20 text-rose-100': sp.verdict === 'DEFEAT',
+												'ring-2 ring-white/80': Number(duelRangeKM) === sp.range_km
+											}"
+											class="rounded-md border py-1 cursor-pointer transition hover:brightness-125"
+										>
+											<div class="font-bold" x-text="sp.range_km + 'k'"></div>
+											<div class="text-[8.5px] opacity-85" x-text="sp.verdict === 'VICTORY' ? (sp.time_to_kill_sec + 's') : (sp.verdict === 'DEFEAT' ? ('-' + sp.time_to_die_sec + 's') : 'DRAW')"></div>
+										</button>
+									</template>
 								</div>
 							</div>
 
@@ -765,6 +949,356 @@ templ TacticalPage(data *service.TacticalViewData) {
 										<span class="text-emerald-300" x-text="'You ' + (duelScrubPoint() ? duelScrubPoint().pilot_hp_pct : 0) + '%'"></span>
 										<span class="text-rose-300" x-text="'Enemy ' + (duelScrubPoint() ? duelScrubPoint().enemy_hp_pct : 0) + '%'"></span>
 										<span class="text-amber-300" x-text="'Cap ' + (duelScrubPoint() ? duelScrubPoint().pilot_cap_pct : 0) + '%'"></span>
+									</div>
+								</div>
+							</div>
+						</div>
+
+						<!-- CARD 3: MULTI-ENEMY PvE WAVE, ABYSSAL & HIGH-SEC CONCORD GANK SIMULATOR -->
+						<div class="tactical-panel flex flex-col rounded-2xl p-4">
+							<div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-700/60">
+								<div>
+									<h3 class="text-xs font-bold uppercase tracking-wider text-emerald-300">PvE Wave, Abyssal &amp; High-Sec CONCORD Gank Simulator</h3>
+									<p class="text-[11px] text-slate-300">Test multi-ship rooms with Target Priority or verify if your hull survives High-Sec gankers until CONCORD arrives.</p>
+								</div>
+								<div class="flex items-center rounded-lg border border-slate-700/80 bg-slate-950/80 p-0.5 text-[11px] font-semibold shrink-0">
+									<button
+										type="button"
+										@click="waveTab = 'wave'; if (!waveResult) runWaveSim()"
+										:class="waveTab === 'wave' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'"
+										class="rounded-md px-3 py-1 transition cursor-pointer"
+									>Multi-Enemy Wave</button>
+									<button
+										type="button"
+										@click="waveTab = 'gank'; if (!gankResult) runGankSim()"
+										:class="waveTab === 'gank' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'"
+										class="rounded-md px-3 py-1 transition cursor-pointer"
+									>High-Sec CONCORD Gank</button>
+								</div>
+							</div>
+
+							<!-- SUB-TAB A: MULTI-WAVE CURATED PvE SITES + CUSTOM MULTI-WAVE BUILDER (SAVE TO DB) -->
+							<div x-show="waveTab === 'wave'" class="space-y-3">
+								<!-- Clean Underline Sub-Tabs: Curated & Saved Sites vs Custom Multi-Wave Builder -->
+								<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800">
+									<div class="flex items-center gap-4 text-xs font-semibold">
+										<button
+											type="button"
+											@click="waveMode = 'curated'; runWaveSim()"
+											:class="waveMode === 'curated' ? 'border-emerald-400 text-emerald-200' : 'border-transparent text-slate-400 hover:text-slate-200'"
+											class="border-b-2 pb-2 -mb-px cursor-pointer transition"
+										>Curated &amp; Saved Sites</button>
+										<button
+											type="button"
+											@click="waveMode = 'custom_npc'; if (npcResults.length === 0) fetchNPCs()"
+											:class="waveMode === 'custom_npc' ? 'border-violet-400 text-violet-200' : 'border-transparent text-slate-400 hover:text-slate-200'"
+											class="border-b-2 pb-2 -mb-px cursor-pointer transition"
+										>Custom Multi-Wave Builder</button>
+									</div>
+									<span class="pb-1.5 text-[10px] font-mono text-violet-300/85">Real CCP Dogma NPC Stats (Cached in PostgreSQL)</span>
+								</div>
+
+								<!-- Mode 1: 10 Curated Multi-Wave Sites + User's Saved Custom Sites -->
+								<div x-show="waveMode === 'curated'" class="space-y-2">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<template x-for="site in pveSites" :key="'ps-' + site.key">
+											<div class="inline-flex items-center">
+												<button
+													type="button"
+													@click="selectPVESite(site)"
+													:class="activeSiteKey === site.key ? (site.is_built_in ? 'border-emerald-400 bg-emerald-500/20 text-white' : 'border-violet-400 bg-violet-500/25 text-white') : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500'"
+													class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition"
+												>
+													<span x-text="site.name"></span>
+													<span class="rounded bg-slate-900/90 px-1 py-0.5 text-[9px] font-mono text-amber-300" x-text="(site.waves ? site.waves.length : 1) + 'W'"></span>
+												</button>
+												<button
+													type="button"
+													x-show="!site.is_built_in"
+													@click.stop="deleteCustomPVESite(site)"
+													title="Delete saved custom site"
+													class="ml-0.5 rounded px-1 py-0.5 text-[10px] text-slate-400 hover:bg-rose-500/25 hover:text-rose-200 cursor-pointer"
+												>×</button>
+											</div>
+										</template>
+									</div>
+								</div>
+
+								<!-- Mode 2: Custom Multi-Wave Builder (Save to PostgreSQL) -->
+								<div x-show="waveMode === 'custom_npc'" class="rounded-xl border border-violet-400/30 bg-slate-950/70 p-3 space-y-2.5">
+									<!-- Wave Tabs (Wave 1, Wave 2, + Add Wave) -->
+									<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700/60">
+										<div class="flex flex-wrap items-center gap-1">
+											<template x-for="(w, wi) in customWaves" :key="'bw-' + wi">
+												<div class="inline-flex items-center">
+													<button
+														type="button"
+														@click="activeBuilderWaveIdx = wi"
+														:class="activeBuilderWaveIdx === wi ? 'border-emerald-400 bg-emerald-500/25 text-white' : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'"
+														class="rounded-md border px-2 py-0.5 text-[10.5px] font-mono font-bold cursor-pointer transition"
+														x-text="w.label + ' (' + w.npcs.reduce((a, b) => a + b.count, 0) + ')'"
+													></button>
+													<button
+														type="button"
+														x-show="customWaves.length > 1"
+														@click="removeBuilderWave(wi)"
+														class="ml-0.5 rounded px-1 text-[10px] text-slate-400 hover:text-rose-300 cursor-pointer"
+														title="Remove wave"
+													>×</button>
+												</div>
+											</template>
+											<button
+												type="button"
+												x-show="customWaves.length < 5"
+												@click="addBuilderWave()"
+												class="rounded-md border border-dashed border-sky-400/60 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-mono font-bold text-sky-200 hover:bg-sky-500/20 cursor-pointer transition"
+											>+ Add Wave</button>
+										</div>
+
+										<!-- Save Custom Multi-Wave Site to PostgreSQL -->
+										<div class="flex items-center gap-1.5">
+											<input
+												type="text"
+												x-model="customSiteName"
+												placeholder="Site Name (e.g. My Sansha Den)"
+												class="w-44 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+											/>
+											<button
+												type="button"
+												@click="saveCustomPVESite()"
+												:disabled="savingPVESite"
+												class="rounded-lg border border-emerald-400/55 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-100 hover:bg-emerald-500/35 cursor-pointer transition disabled:opacity-50 whitespace-nowrap"
+												x-text="savingPVESite ? 'Saving...' : 'Save Site'"
+											></button>
+										</div>
+									</div>
+
+									<!-- Faction Filter + NPC Search -->
+									<div class="flex flex-wrap items-center gap-1.5">
+										<template x-for="fac in [{k:'all',l:'All'},{k:'sansha',l:'Sansha'},{k:'guristas',l:'Guristas'},{k:'serpentis',l:'Serpentis'},{k:'angel',l:'Angel'},{k:'blood',l:'Blood Raiders'},{k:'triglavian',l:'Triglavian'}]" :key="'nf-' + fac.k">
+											<button
+												type="button"
+												@click="npcFactionFilter = fac.k; fetchNPCs()"
+												:class="npcFactionFilter === fac.k ? 'border-violet-400 bg-violet-500/25 text-white' : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'"
+												class="rounded-md border px-2 py-0.5 text-[10px] font-mono font-bold cursor-pointer transition"
+												x-text="fac.l"
+											></button>
+										</template>
+										<input
+											type="text"
+											x-model="npcSearchQuery"
+											@input.debounce.250ms="fetchNPCs()"
+											placeholder="Search real EVE NPC (e.g. Centum, Pith, Vedmak)..."
+											class="ml-auto min-w-[180px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
+										/>
+									</div>
+
+									<!-- Searchable Real NPC Results -->
+									<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto pr-1">
+										<template x-for="npc in npcResults" :key="'npc-' + npc.type_id">
+											<div class="flex items-center justify-between gap-2 rounded-lg border border-slate-700/60 bg-slate-900/75 px-2 py-1.5">
+												<div class="min-w-0">
+													<div class="truncate text-[11px] font-bold text-white" x-text="npc.name"></div>
+													<div class="truncate text-[9.5px] font-mono text-slate-400" x-text="npc.faction + ' • ' + npc.class"></div>
+												</div>
+												<button
+													type="button"
+													@click="addCustomWaveNPC(npc)"
+													class="shrink-0 rounded-md border border-violet-400/50 bg-violet-500/20 px-2 py-0.5 text-[10px] font-bold text-violet-200 hover:bg-violet-500/35 cursor-pointer transition"
+												>+ Add</button>
+											</div>
+										</template>
+									</div>
+
+									<!-- Active Wave Roster -->
+									<div class="pt-2 border-t border-slate-700/60 flex flex-wrap items-center justify-between gap-2">
+										<div class="flex flex-wrap items-center gap-1.5">
+											<span x-show="!customWaves[activeBuilderWaveIdx] || customWaves[activeBuilderWaveIdx].npcs.length === 0" class="text-[11px] text-slate-400" x-text="'Click + Add to add NPCs to Wave ' + (activeBuilderWaveIdx + 1) + '.'"></span>
+											<template x-for="(cn, cidx) in (customWaves[activeBuilderWaveIdx] ? customWaves[activeBuilderWaveIdx].npcs : [])" :key="'cn-' + cn.type_id">
+												<div class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[10.5px] font-mono text-emerald-100">
+													<span class="font-bold" x-text="cn.count + '× ' + cn.name"></span>
+													<button type="button" @click="adjustCustomWaveNPC(cidx, -1)" class="rounded bg-slate-900/80 px-1 text-slate-300 hover:text-white cursor-pointer">−</button>
+													<button type="button" @click="adjustCustomWaveNPC(cidx, 1)" class="rounded bg-slate-900/80 px-1 text-slate-300 hover:text-white cursor-pointer">+</button>
+												</div>
+											</template>
+										</div>
+										<button
+											type="button"
+											@click="customWaves = [{ wave_number: 1, label: 'Wave 1', npcs: [] }]; activeBuilderWaveIdx = 0"
+											class="text-[10.5px] font-mono text-rose-300 hover:text-rose-200 cursor-pointer"
+										>Reset Builder</button>
+									</div>
+								</div>
+
+								<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-[11px] font-mono">
+									<div class="flex flex-wrap items-center gap-3">
+										<div class="flex items-center gap-1.5">
+											<span class="text-slate-400">Priority:</span>
+											<select x-model="wavePriority" @change="runWaveSim()" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 focus:outline-none">
+												<option value="ewar_first">Kill Tacklers / EWAR First</option>
+												<option value="smallest_first">Smallest → Largest</option>
+												<option value="boss_first">Focus Boss / Highest DPS First</option>
+											</select>
+										</div>
+										<div class="flex items-center gap-2">
+											<span class="text-slate-400">Orbit Range:</span>
+											<input type="range" min="5" max="45" x-model.number="waveRangeKM" @change="runWaveSim()" class="w-24 accent-emerald-400"/>
+											<span class="text-emerald-300 font-bold" x-text="waveRangeKM + ' km'"></span>
+										</div>
+									</div>
+									<div class="flex flex-wrap items-center gap-2">
+										<button
+											type="button"
+											@click="runWaveSim()"
+											:disabled="waveRunning"
+											class="rounded-lg border border-emerald-400/55 bg-emerald-500/20 px-3 py-1.5 text-xs font-sans font-bold text-emerald-100 hover:bg-emerald-500/35 cursor-pointer transition disabled:opacity-50"
+										>
+											<span x-text="waveRunning ? 'Simulating...' : 'Run Simulation'"></span>
+										</button>
+										<button
+											type="button"
+											@click="openLiveWaveModal()"
+											class="rounded-lg border border-sky-400/65 bg-sky-500/25 px-3.5 py-1.5 text-xs font-sans font-bold text-sky-100 hover:bg-sky-500/40 cursor-pointer transition shadow-[0_0_12px_rgba(56,189,248,0.22)]"
+										>▶ Fight Wave Live</button>
+									</div>
+								</div>
+
+								<div x-show="waveResult" class="rounded-xl border border-slate-700/70 bg-slate-950/75 p-3 space-y-2.5">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<div class="flex items-center gap-2">
+											<span
+												:class="{
+													'bg-emerald-500/20 text-emerald-200 border-emerald-400/50': waveResult && waveResult.verdict === 'CLEAR',
+													'bg-rose-500/20 text-rose-200 border-rose-400/50': waveResult && waveResult.verdict === 'DESTROYED',
+													'bg-amber-500/20 text-amber-200 border-amber-400/50': waveResult && waveResult.verdict === 'TIMEOUT'
+												}"
+												class="rounded-md border px-2 py-0.5 text-xs font-mono font-extrabold"
+												x-text="waveResult ? waveResult.verdict : ''"
+											></span>
+											<span class="text-xs text-slate-200" x-text="waveResult ? waveResult.verdict_detail : ''"></span>
+										</div>
+										<div class="flex items-center gap-3 text-[10px] font-mono">
+											<span class="text-emerald-300">● Your HP</span>
+											<span class="text-rose-300">● Wave Remaining</span>
+											<span class="text-amber-300">┄ Cap</span>
+										</div>
+									</div>
+
+									<!-- Per-Wave Clear Breakdown Badges -->
+									<div x-show="waveResult && waveResult.wave_breakdown && waveResult.wave_breakdown.length > 1" class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+										<template x-for="wb in (waveResult ? waveResult.wave_breakdown : [])" :key="'wb-' + wb.wave_number">
+											<span class="rounded-md border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-sky-200" x-text="wb.label + ': cleared ' + wb.cleared_at_sec + 's (' + wb.remaining_hp_pct + '% HP)'"></span>
+										</template>
+									</div>
+
+									<svg viewBox="0 0 560 148" class="w-full h-36" x-html="waveTimelineSVG()"></svg>
+
+									<!-- ISK Risk / Reward Banner -->
+									<div
+										:class="waveResult && waveResult.verdict === 'CLEAR' ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-100' : 'border-rose-400/35 bg-rose-500/10 text-rose-100'"
+										class="rounded-lg border px-2.5 py-1.5 text-[11px] font-mono"
+										x-text="waveResult ? waveResult.risk_reward_note : ''"
+									></div>
+
+									<!-- Compact Kill Sequence Chips -->
+									<div x-show="waveResult && waveResult.kill_log && waveResult.kill_log.length > 0" class="flex flex-wrap gap-1.5 text-[10px] font-mono">
+										<template x-for="(k, ki) in (waveResult ? waveResult.kill_log : [])" :key="'wk-' + ki">
+											<span
+												:class="k.had_ewar ? 'border-amber-400/40 bg-amber-500/15 text-amber-200' : 'border-slate-700 bg-slate-900/80 text-slate-300'"
+												class="rounded-md border px-2 py-0.5"
+												x-text="(ki + 1) + '. ' + k.enemy_name + ' (' + k.destroyed_at_sec + 's)'"
+											></span>
+										</template>
+									</div>
+								</div>
+							</div>
+
+							<!-- SUB-TAB B: HIGH-SEC CONCORD GANK SURVIVAL -->
+							<div x-show="waveTab === 'gank'" class="space-y-3">
+								<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-[11px] font-mono">
+									<div class="flex flex-wrap items-center gap-3">
+										<div class="flex items-center gap-1">
+											<span class="text-slate-400 mr-1">Sec Status:</span>
+											<template x-for="sec in [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]" :key="'sec-' + sec">
+												<button
+													type="button"
+													@click="gankSec = sec; runGankSim()"
+													:class="Number(gankSec) === sec ? 'border-amber-400 bg-amber-500/25 text-white' : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500'"
+													class="rounded-md border px-2 py-0.5 font-bold cursor-pointer transition"
+													x-text="sec.toFixed(1)"
+												></button>
+											</template>
+										</div>
+										<div class="flex items-center gap-1.5">
+											<span class="text-slate-400">Ganker:</span>
+											<select x-model="gankType" @change="runGankSim()" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 focus:outline-none">
+												<option value="catalyst">Catalyst (Void Blaster)</option>
+												<option value="thrasher">Thrasher (Autocannon)</option>
+												<option value="tornado">Tornado (1400mm Alpha)</option>
+											</select>
+										</div>
+										<div class="flex items-center gap-2">
+											<span class="text-slate-400">Attackers:</span>
+											<input type="range" min="1" max="10" x-model.number="gankCount" @change="runGankSim()" class="w-24 accent-rose-400"/>
+											<span class="text-rose-300 font-bold" x-text="'×' + gankCount"></span>
+										</div>
+									</div>
+									<button
+										type="button"
+										@click="runGankSim()"
+										:disabled="gankRunning"
+										class="rounded-lg border border-rose-400/55 bg-rose-500/20 px-3 py-1.5 text-xs font-sans font-bold text-rose-100 hover:bg-rose-500/35 cursor-pointer transition disabled:opacity-50"
+									>
+										<span x-text="gankRunning ? 'Simulating...' : 'Run Simulation'"></span>
+									</button>
+								</div>
+
+								<div x-show="gankResult" class="rounded-xl border border-slate-700/70 bg-slate-950/75 p-3 space-y-3">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<div class="flex items-center gap-2">
+											<span
+												:class="gankResult && gankResult.survives ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50' : 'bg-rose-500/20 text-rose-200 border-rose-400/50'"
+												class="rounded-md border px-2.5 py-0.5 text-xs font-mono font-extrabold"
+												x-text="gankResult ? gankResult.verdict : ''"
+											></span>
+											<span class="text-xs text-slate-200" x-text="gankResult ? gankResult.verdict_detail : ''"></span>
+										</div>
+									</div>
+
+									<!-- Key CONCORD Metrics -->
+									<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+										<div class="rounded-lg border border-slate-700/60 bg-slate-900/70 p-2">
+											<div class="text-[9.5px] text-slate-400 uppercase">CONCORD Arrival</div>
+											<div class="font-bold text-sky-300" x-text="gankResult ? (gankResult.concord_arrival_sec + ' s (' + gankResult.security_status.toFixed(1) + ')') : '—'"></div>
+										</div>
+										<div class="rounded-lg border border-slate-700/60 bg-slate-900/70 p-2">
+											<div class="text-[9.5px] text-slate-400 uppercase">Incoming Burst</div>
+											<div class="font-bold text-rose-300" x-text="gankResult ? (formatNum(gankResult.total_incoming_burst) + ' dmg') : '—'"></div>
+										</div>
+										<div class="rounded-lg border border-slate-700/60 bg-slate-900/70 p-2">
+											<div class="text-[9.5px] text-slate-400 uppercase">EHP vs Ganker</div>
+											<div class="font-bold text-amber-200" x-text="gankResult ? (formatNum(gankResult.effective_ehp_vs_gank) + ' EHP') : '—'"></div>
+										</div>
+										<div class="rounded-lg border border-emerald-400/35 bg-emerald-500/10 p-2">
+											<div class="text-[9.5px] text-emerald-300/90 uppercase">Max Gankers Survived</div>
+											<div class="font-bold text-emerald-200" x-text="gankResult ? (gankResult.max_gankers_survived + ' (dies to ' + gankResult.gankers_to_kill + ')') : '—'"></div>
+										</div>
+									</div>
+
+									<!-- Remaining Shield / Armor / Hull Bars at CONCORD Arrival -->
+									<div class="grid grid-cols-3 gap-2 text-[10.5px] font-mono">
+										<div>
+											<div class="flex justify-between mb-1"><span class="text-sky-300">Shield</span><span x-text="(gankResult ? gankResult.shield_rem_pct : 0) + '%'"></span></div>
+											<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-sky-400 transition-all" :style="'width:' + (gankResult ? gankResult.shield_rem_pct : 0) + '%'"></div></div>
+										</div>
+										<div>
+											<div class="flex justify-between mb-1"><span class="text-amber-300">Armor</span><span x-text="(gankResult ? gankResult.armor_rem_pct : 0) + '%'"></span></div>
+											<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-amber-400 transition-all" :style="'width:' + (gankResult ? gankResult.armor_rem_pct : 0) + '%'"></div></div>
+										</div>
+										<div>
+											<div class="flex justify-between mb-1"><span class="text-slate-300">Hull</span><span x-text="(gankResult ? gankResult.hull_rem_pct : 0) + '%'"></span></div>
+											<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald-400 transition-all" :style="'width:' + (gankResult ? gankResult.hull_rem_pct : 0) + '%'"></div></div>
+										</div>
 									</div>
 								</div>
 							</div>
@@ -989,13 +1523,39 @@ templ TacticalPage(data *service.TacticalViewData) {
 
 					<!-- BOTTOM RIBBON: DRONE BAY + HULL BONUSES (TRAITS) + READINESS DIAGNOSTICS -->
 					<div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
-						<!-- Drone Bay Tray -->
-						<div class="tactical-panel rounded-2xl p-3">
-							<div class="flex items-center justify-between mb-2">
-								<div class="text-xs font-bold text-white uppercase tracking-wider">Drone Bay</div>
-								<div class="text-[10.5px] font-mono text-sky-300" x-text="sim ? (sim.navigation.drone_bandwidth_used + '/' + sim.navigation.drone_bandwidth + ' Mbit/s • ' + sim.navigation.drone_bay_used_m3 + '/' + sim.navigation.drone_bay_m3 + ' m³') : '—'"></div>
+						<!-- Drone Bay & Cargo Hold Card (2 Compact Tabs) -->
+						<div x-data="{ bayTab: 'drones' }" class="tactical-panel rounded-2xl p-3">
+							<div class="flex flex-wrap items-center justify-between gap-2 mb-2.5 pb-2 border-b border-slate-700/60">
+								<div class="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/75 p-0.5 text-[10.5px] font-bold uppercase tracking-wider">
+									<button
+										type="button"
+										@click="bayTab = 'drones'"
+										:class="bayTab === 'drones' ? 'bg-sky-600/85 text-white' : 'text-slate-400 hover:text-white'"
+										class="rounded-md px-2.5 py-0.5 cursor-pointer transition"
+										x-text="'Drone Bay (' + ((fit.drones || []).reduce((a, b) => a + (b.quantity || 0), 0)) + ')'"
+									></button>
+									<button
+										type="button"
+										@click="bayTab = 'cargo'"
+										:class="bayTab === 'cargo' ? 'bg-amber-600/85 text-white' : 'text-slate-400 hover:text-white'"
+										class="rounded-md px-2.5 py-0.5 cursor-pointer transition"
+										x-text="'Cargo Hold (' + ((fit.cargo || []).length) + ')'"
+									></button>
+								</div>
+								<div
+									x-show="bayTab === 'drones'"
+									class="text-[10.5px] font-mono text-sky-300"
+									x-text="sim ? (sim.navigation.drone_bandwidth_used + '/' + sim.navigation.drone_bandwidth + ' Mbit/s • ' + sim.navigation.drone_bay_used_m3 + '/' + sim.navigation.drone_bay_m3 + ' m³') : '—'"
+								></div>
+								<div
+									x-show="bayTab === 'cargo'"
+									class="text-[10.5px] font-mono text-amber-300"
+									x-text="sim ? (sim.navigation.cargo_capacity_m3 + ' m³ capacity') : '—'"
+								></div>
 							</div>
-							<div class="flex flex-wrap gap-2">
+
+							<!-- TAB 1: DRONE BAY -->
+							<div x-show="bayTab === 'drones'" class="flex flex-wrap gap-2">
 								<template x-for="(dr, idx) in (fit.drones || [])" :key="dr.type_id + '-' + idx">
 									<div :class="dr.active ? 'border-emerald-400/55 bg-emerald-500/15' : 'border-slate-700 bg-slate-950/60 opacity-65'" class="flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs">
 										<img :src="itemIconURL(dr.type_id)" class="h-6 w-6 rounded"/>
@@ -1013,6 +1573,20 @@ templ TacticalPage(data *service.TacticalViewData) {
 								>
 									+ Add Drones
 								</button>
+							</div>
+
+							<!-- TAB 2: CARGO HOLD -->
+							<div x-show="bayTab === 'cargo'" class="flex flex-wrap gap-1.5">
+								<template x-for="(cg, cidx) in (fit.cargo || [])" :key="'cg-' + cg.type_id + '-' + cidx">
+									<div class="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-slate-950/70 px-2.5 py-1.5 text-xs">
+										<img :src="itemIconURL(cg.type_id)" class="h-5 w-5 rounded"/>
+										<span class="font-medium text-slate-100" x-text="cg.name + ' ×' + cg.quantity"></span>
+										<button type="button" @click="fit.cargo.splice(cidx, 1)" class="ml-1 text-slate-400 hover:text-rose-300 cursor-pointer">×</button>
+									</div>
+								</template>
+								<div x-show="!fit.cargo || fit.cargo.length === 0" class="w-full py-2 text-[11px] text-slate-400">
+									No cargo items in this fit yet. Ammo, Nanite Repair Paste, Cap Boosters, and Scripts from EFT imports appear here automatically.
+								</div>
 							</div>
 						</div>
 
@@ -1041,15 +1615,26 @@ templ TacticalPage(data *service.TacticalViewData) {
 
 							<!-- Skill Prerequisite Gap Alert (Live SSO or Selected Skill Profile) -->
 							<div x-show="sim && sim.missing_skills && sim.missing_skills.length > 0 && !traitsExpanded" class="mb-2 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3 py-2 text-[11px]">
-								<div class="flex items-center justify-between gap-2 mb-1">
-									<span class="font-bold text-rose-200" x-text="'Skill Prerequisites Missing (' + (sim && sim.missing_skills ? sim.missing_skills.length : 0) + ')'"></span>
+								<div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+									<div class="flex flex-wrap items-center gap-2">
+										<span class="font-bold text-rose-200" x-text="'Skill Prerequisites Missing (' + (sim && sim.missing_skills ? sim.missing_skills.length : 0) + ')'"></span>
+										<span
+											x-show="sim && sim.missing_train_text"
+											class="rounded border border-amber-400/40 bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-mono text-amber-200"
+											x-text="sim ? ('Train ~' + sim.missing_train_text + ' • ' + formatNum(sim.missing_total_sp || 0) + ' SP') : ''"
+										></span>
+									</div>
 									<button type="button" @click="runFlyToday()" class="rounded border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-500/30 cursor-pointer">
 										Adapt to Fly Today
 									</button>
 								</div>
 								<div class="flex flex-wrap gap-1 font-mono text-[10px]">
 									<template x-for="(sk, idx) in (sim && sim.missing_skills || []).slice(0, 6)" :key="'sk-' + idx">
-										<span class="rounded bg-slate-950/75 px-1.5 py-0.5 text-rose-100" x-text="sk.skill_name + ' Lv ' + sk.required_level + ' (You: ' + sk.pilot_level + ')'"></span>
+										<span
+											:title="'Rank ' + (sk.rank || 1) + '× • ' + formatNum(sk.needed_sp || 0) + ' SP needed'"
+											class="rounded bg-slate-950/75 px-1.5 py-0.5 text-rose-100"
+											x-text="sk.skill_name + ' Lv ' + sk.required_level + ' (You: ' + sk.pilot_level + ')' + (sk.est_train_text ? ' • ' + sk.est_train_text : '')"
+										></span>
 									</template>
 								</div>
 							</div>
@@ -1188,6 +1773,27 @@ templ TacticalPage(data *service.TacticalViewData) {
 								</div>
 							</div>
 						</div>
+						<!-- Compact Capacitor GJ/s + Weapon Range & Tracking Telemetry Strip -->
+						<div x-show="sim" class="mt-2.5 pt-2 border-t border-slate-700/50 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-slate-300">
+							<div class="flex items-center gap-1.5">
+								<span class="text-slate-400">Cap:</span>
+								<span class="font-bold text-white" x-text="sim ? (formatNum(sim.capacitor.capacity_gj) + ' GJ') : '—'"></span>
+								<span class="text-emerald-300" x-text="sim ? ('+' + sim.capacitor.peak_recharge_gjs.toFixed(1)) : ''"></span>
+								<span class="text-slate-500">/</span>
+								<span class="text-amber-300" x-text="sim ? ('-' + sim.capacitor.active_drain_gjs.toFixed(1) + ' GJ/s') : ''"></span>
+							</div>
+							<div class="flex flex-wrap items-center gap-1.5">
+								<template x-if="sim && sim.offense.turret_dps > 0">
+									<span class="rounded bg-slate-900/80 px-1.5 py-0.5 text-sky-200" x-text="'Opt ' + sim.offense.optimal_range_km + '+' + sim.offense.falloff_range_km + 'km • Trk ' + sim.offense.turret_tracking"></span>
+								</template>
+								<template x-if="sim && sim.offense.missile_dps > 0">
+									<span class="rounded bg-slate-900/80 px-1.5 py-0.5 text-amber-200" x-text="'Missile ' + sim.offense.missile_range_km + 'km'"></span>
+								</template>
+								<template x-if="sim && sim.offense.drone_dps > 0">
+									<span class="rounded bg-slate-900/80 px-1.5 py-0.5 text-emerald-200" x-text="'Drone ' + sim.offense.drone_range_km + 'km'"></span>
+								</template>
+							</div>
+						</div>
 					</div>
 
 					<!-- 2. DEFENSE EHP & 3x4 RESISTANCE HEATMAP -->
@@ -1206,7 +1812,7 @@ templ TacticalPage(data *service.TacticalViewData) {
 							</div>
 						</div>
 
-						<!-- 3x4 Resistance Visual Heatmap Matrix -->
+						<!-- 3x4 Resistance Visual Heatmap Matrix (with Per-Layer Raw HP) -->
 						<div class="tac-resist-grid text-center text-[10px] font-mono mt-2">
 							<div></div>
 							<div class="font-bold text-cyan-300">EM</div>
@@ -1215,7 +1821,10 @@ templ TacticalPage(data *service.TacticalViewData) {
 							<div class="font-bold text-amber-300">EXP</div>
 
 							<!-- Shield Row -->
-							<div class="flex items-center text-left text-[10px] font-bold text-sky-300">Shield</div>
+							<div class="flex flex-col justify-center text-left leading-tight">
+								<span class="text-[10px] font-bold text-sky-300">Shield</span>
+								<span class="text-[8.5px] text-slate-400" x-text="sim ? (formatNum(sim.shield.raw_hp) + ' HP') : ''"></span>
+							</div>
 							<template x-for="rk in ['em','thermal','kinetic','explosive']" :key="'sh-' + rk">
 								<div
 									:class="(sim && sim.shield.resists[rk] < 25 && sim.target_faction.incoming_damage[rk] >= 0.25) ? 'border-rose-400 bg-rose-500/35 text-white animate-pulse' : 'border-sky-400/25 bg-sky-500/15 text-sky-100'"
@@ -1225,7 +1834,10 @@ templ TacticalPage(data *service.TacticalViewData) {
 							</template>
 
 							<!-- Armor Row -->
-							<div class="flex items-center text-left text-[10px] font-bold text-amber-300">Armor</div>
+							<div class="flex flex-col justify-center text-left leading-tight">
+								<span class="text-[10px] font-bold text-amber-300">Armor</span>
+								<span class="text-[8.5px] text-slate-400" x-text="sim ? (formatNum(sim.armor.raw_hp) + ' HP') : ''"></span>
+							</div>
 							<template x-for="rk in ['em','thermal','kinetic','explosive']" :key="'ar-' + rk">
 								<div
 									:class="(sim && sim.armor.resists[rk] < 25 && sim.target_faction.incoming_damage[rk] >= 0.25) ? 'border-rose-400 bg-rose-500/35 text-white animate-pulse' : 'border-amber-400/25 bg-amber-500/15 text-amber-100'"
@@ -1235,9 +1847,23 @@ templ TacticalPage(data *service.TacticalViewData) {
 							</template>
 
 							<!-- Structure Row -->
-							<div class="flex items-center text-left text-[10px] font-bold text-slate-300">Hull</div>
+							<div class="flex flex-col justify-center text-left leading-tight">
+								<span class="text-[10px] font-bold text-slate-300">Hull</span>
+								<span class="text-[8.5px] text-slate-400" x-text="sim ? (formatNum(sim.structure.raw_hp) + ' HP') : ''"></span>
+							</div>
 							<template x-for="rk in ['em','thermal','kinetic','explosive']" :key="'st-' + rk">
 								<div class="rounded-md border border-slate-600/40 bg-slate-800/60 py-1 text-slate-200" x-text="sim ? (Math.round(sim.structure.resists[rk]) + '%') : '33%'"></div>
+							</template>
+						</div>
+
+						<!-- Per-Layer Repair Rate Strip -->
+						<div x-show="sim" class="mt-2.5 pt-2 border-t border-slate-700/50 flex flex-wrap items-center gap-2 text-[9.5px] font-mono text-slate-300">
+							<span class="text-sky-300/90" x-text="sim ? ('Passive Shield +' + sim.passive_shield_peak_hps.toFixed(1) + ' HP/s') : ''"></span>
+							<template x-if="sim && sim.active_shield_rep_hps > 0">
+								<span class="text-cyan-300 font-semibold" x-text="'• Shield Boost +' + sim.active_shield_rep_hps.toFixed(1) + ' HP/s'"></span>
+							</template>
+							<template x-if="sim && sim.active_armor_rep_hps > 0">
+								<span class="text-amber-300 font-semibold" x-text="'• Armor Rep +' + sim.active_armor_rep_hps.toFixed(1) + ' HP/s'"></span>
 							</template>
 						</div>
 					</div>
@@ -1273,6 +1899,40 @@ templ TacticalPage(data *service.TacticalViewData) {
 							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
 								<div class="text-[9.5px] text-slate-400 uppercase">Signature / Cargo</div>
 								<div class="font-bold text-white" x-text="sim ? (sim.navigation.signature_radius_m + 'm • ' + formatNum(sim.navigation.cargo_capacity_m3) + ' m³') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Ship Mass</div>
+								<div class="font-bold text-white" x-text="sim ? (formatNum(sim.navigation.mass_kg / 1000, 0) + ' t') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Inertia Modifier</div>
+								<div class="font-bold text-white" x-text="sim ? (sim.navigation.inertia_modifier.toFixed(3) + '×') : '—'"></div>
+							</div>
+						</div>
+					</div>
+
+					<!-- 3.5 TARGETING & SENSORS (Official EVE Fitting Window Section) -->
+					<div class="tactical-panel rounded-2xl p-3.5">
+						<div class="flex items-center justify-between mb-2">
+							<div class="text-[10.5px] font-mono font-bold uppercase tracking-wider text-violet-300">Targeting &amp; Sensors</div>
+							<span x-show="sim && sim.targeting" class="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-[9.5px] font-mono font-bold text-violet-200 uppercase" x-text="sim && sim.targeting ? sim.targeting.sensor_type : ''"></span>
+						</div>
+						<div class="grid grid-cols-2 gap-2 text-xs font-mono">
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Max Target Range</div>
+								<div class="font-bold text-white" x-text="sim && sim.targeting ? (sim.targeting.max_targeting_range_km.toFixed(1) + ' km') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Max Locked Targets</div>
+								<div class="font-bold text-white" x-text="sim && sim.targeting ? (sim.targeting.max_locked_targets + ' targets') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Scan Resolution</div>
+								<div class="font-bold text-white" x-text="sim && sim.targeting ? (formatNum(sim.targeting.scan_resolution_mm) + ' mm') : '—'"></div>
+							</div>
+							<div class="rounded-xl border border-slate-700/60 bg-slate-950/60 p-2">
+								<div class="text-[9.5px] text-slate-400 uppercase">Sensor Strength</div>
+								<div class="font-bold text-white" x-text="sim && sim.targeting ? (sim.targeting.sensor_strength.toFixed(1) + ' pts') : '—'"></div>
 							</div>
 						</div>
 					</div>
@@ -1409,16 +2069,19 @@ templ TacticalPage(data *service.TacticalViewData) {
 									<img
 										:src="infoData.items[0].is_ship ? shipRenderURL(infoData.items[0].type_id) : itemIconURL(infoData.items[0].type_id)"
 										:alt="infoData.items[0].name"
+										onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src=this.src.replace('/icon?','/bp?');}"
 										class="h-14 w-14 shrink-0 rounded-xl border border-amber-400/45 bg-slate-950 object-contain p-0.5"
 									/>
 									<div class="min-w-0">
 										<div class="flex flex-wrap items-center gap-1.5">
 											<h3 class="text-base font-bold text-white" x-text="infoData.items[0].name"></h3>
-											<span class="rounded border border-violet-400/40 bg-violet-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-violet-200" x-text="'Tech ' + (infoData.items[0].tech_level || 1)"></span>
+											<span x-show="(infoData.items[0].tech_level || 0) > 0" class="rounded border border-violet-400/40 bg-violet-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-violet-200" x-text="'Tech ' + (infoData.items[0].tech_level || 1)"></span>
 											<span x-show="infoData.items[0].meta_level > 0" class="rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-200" x-text="'Meta ' + infoData.items[0].meta_level"></span>
 										</div>
 										<div class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-300">
 											<span x-text="infoData.items[0].group_name"></span>
+											<span x-show="infoData.items[0].volume > 0" class="text-slate-600">•</span>
+											<span x-show="infoData.items[0].volume > 0" class="font-mono text-slate-300" x-text="formatNum(infoData.items[0].volume, 2) + ' m³'"></span>
 											<span class="text-slate-600">•</span>
 											<span class="font-mono font-bold text-amber-300" x-text="infoData.items[0].live_sell_price > 0 ? (formatISK(infoData.items[0].live_sell_price) + ' (' + (infoData.hub ? infoData.hub.name : 'Hub') + ')') : 'Price N/A'"></span>
 										</div>
@@ -1489,7 +2152,7 @@ templ TacticalPage(data *service.TacticalViewData) {
 										x-show="infoSourceItem"
 										@click="equipModuleToSlot(infoSourceItem, activeSlotFilter); infoModalOpen = false"
 										class="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-bold text-emerald-100 hover:bg-emerald-500/35 cursor-pointer"
-										x-text="activeSlotFilter === 'charge' ? '+ Load Ammo' : '+ Fit to Wheel'"
+										x-text="activeSlotFilter === 'charge' ? '+ Load Ammo' : (activeSlotFilter === 'drone' ? '+ Add Drone' : '+ Fit to Wheel')"
 									></button>
 									<button type="button" @click="infoModalOpen = false" class="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer">Close</button>
 								</div>
@@ -1533,6 +2196,239 @@ templ TacticalPage(data *service.TacticalViewData) {
 						>
 							<span x-text="eftImporting ? 'Hydrating Dogma & Prices...' : 'Import & Mount on Wheel'"></span>
 						</button>
+					</div>
+				</div>
+			</div>
+
+			<!-- WIDESCREEN REAL-TIME 60 FPS LIVE FLIGHT & COMBAT SANDBOX MODAL -->
+			<div
+				x-show="liveModalOpen"
+				x-transition.opacity
+				@keydown.escape.window="if (liveModalOpen) closeLiveArenaModal()"
+				class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5 backdrop-blur-[3px]"
+			>
+				<div class="tactical-panel flex h-[88vh] max-h-[840px] w-[96vw] max-w-6xl flex-col rounded-2xl p-4 shadow-2xl border border-sky-400/35">
+					<!-- Modal Top Bridge Header -->
+					<div class="flex items-start justify-between gap-3 pb-3 border-b border-slate-700/60 shrink-0">
+						<div class="flex flex-1 flex-wrap items-center justify-between gap-2 min-w-0">
+							<div class="flex flex-wrap items-center gap-2">
+								<h3 class="text-sm font-bold uppercase tracking-wider text-sky-300">Real-Time 60 fps Live Flight &amp; Combat Sandbox</h3>
+								<span class="rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-mono text-sky-200" x-text="'t = ' + liveElapsedSec + 's'"></span>
+								<span
+									x-show="liveMode === 'wave' && liveState"
+									class="rounded border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10.5px] font-mono font-bold text-amber-100"
+									x-text="liveState ? ('Wave ' + liveState.waveNum + '/' + liveState.totalWaves + ' • ' + liveState.siteName) : ''"
+								></span>
+								<span x-show="liveState && liveState.scrammedNow" class="rounded border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-mono font-bold text-rose-200 animate-pulse">MWD SCRAMMED</span>
+								<span x-show="liveState && liveState.cappedOut" class="rounded border border-rose-400/60 bg-rose-500/25 px-2 py-0.5 text-[10px] font-mono font-bold text-rose-100 animate-pulse">CAPPED OUT</span>
+								<span
+									x-show="sim && sim.capacitor && (!liveState || !liveState.cappedOut)"
+									:class="sim && sim.capacitor && sim.capacitor.stable ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200' : 'border-amber-400/45 bg-amber-500/15 text-amber-200'"
+									class="rounded border px-2 py-0.5 text-[10px] font-mono font-semibold"
+									x-text="sim && sim.capacitor ? (sim.capacitor.stable ? ('CAP STABLE ' + Math.round(sim.capacitor.stable_percent) + '%') : ('CAP UNSTABLE ' + sim.capacitor.formatted_time)) : ''"
+								></span>
+							</div>
+							<div class="flex flex-wrap items-center gap-1.5">
+								<!-- Expanded Opponent Switcher (1v1 Mode): Presets + Saved/Doctrine Fits + Real CCP SDE NPCs -->
+								<select
+									x-show="liveMode !== 'wave'"
+									aria-label="Live Opponent"
+									:value="liveOpponentSelect"
+									@change="selectLiveOpponent($event.target.value)"
+									:disabled="liveLoadingEnemy"
+									class="max-w-[240px] truncate rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-50"
+								>
+									<optgroup label="Presets (PvE &amp; PvP Archetypes)" class="bg-slate-950 text-slate-300">
+										<template x-for="op in duelOpponents" :key="'live-op-' + op.key">
+											<option :value="'preset:' + op.key" class="bg-slate-950 text-slate-100" x-text="op.name"></option>
+										</template>
+									</optgroup>
+									<optgroup label="Saved Fits &amp; Starter Doctrines (Fit-vs-Fit)" class="bg-slate-950 text-violet-300">
+										<template x-for="sf in savedFittings" :key="'live-sf-' + sf.id">
+											<option :value="'saved:' + sf.id" class="bg-slate-950 text-violet-200" x-text="'Fit: ' + sf.name + ' (' + sf.ship_name + ')'"></option>
+										</template>
+										<template x-for="pr in presets" :key="'live-pr-' + pr.key">
+											<option :value="'doc:' + pr.key" class="bg-slate-950 text-emerald-200" x-text="'Doctrine: ' + pr.ship_name"></option>
+										</template>
+									</optgroup>
+									<optgroup label="Real CCP SDE NPCs (Live Dogma Stats)" class="bg-slate-950 text-amber-300">
+										<template x-for="npc in npcResults" :key="'live-npc-' + npc.type_id">
+											<option :value="'npc:' + npc.type_id" class="bg-slate-950 text-amber-100" x-text="npc.faction + ' • ' + npc.name + ' (' + npc.class + ')'"></option>
+										</template>
+									</optgroup>
+								</select>
+								<button
+									type="button"
+									@click="liveSpeedMult = liveSpeedMult === 1 ? 2 : 1"
+									class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-mono font-bold text-slate-200 hover:border-sky-400/50 cursor-pointer transition"
+									x-text="liveSpeedMult + '× Speed'"
+								></button>
+								<button
+									type="button"
+									@click="toggleLiveArena()"
+									:class="liveRunning ? 'border-amber-400/60 bg-amber-500/25 text-amber-100' : 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'"
+									class="rounded-lg border px-3.5 py-1 text-xs font-bold cursor-pointer transition"
+									x-text="liveRunning ? '⏸ Pause' : (liveFinished ? '↻ Replay' : '▶ Start Combat')"
+								></button>
+								<button
+									type="button"
+									@click="resetLiveArena()"
+									class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer transition"
+								>Reset</button>
+							</div>
+						</div>
+						<button
+							type="button"
+							@click="closeLiveArenaModal()"
+							class="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer transition"
+							title="Close (Esc)"
+						>✕</button>
+					</div>
+
+					<!-- Widescreen 60 fps Live Tactical Flight Canvas -->
+					<div class="mt-3 flex-1 min-h-0 w-full overflow-hidden rounded-xl border border-sky-500/35 bg-slate-950/95">
+						<canvas x-ref="liveArenaCanvas" @click="handleLiveCanvasClick($event)" class="h-full w-full block cursor-crosshair"></canvas>
+					</div>
+
+					<!-- Bottom Tactical Helm, Module Rack & Live Telemetry Dock -->
+					<div class="mt-3 shrink-0 space-y-2.5">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<!-- EVE Helm Flight Commands -->
+							<div class="flex flex-wrap items-center gap-1 text-[11px] font-mono">
+								<span class="text-slate-400 mr-1 uppercase text-[10px]">Helm:</span>
+								<template x-for="cmd in [{k:'approach',l:'Approach'},{k:'orbit_5',l:'Orbit 5km'},{k:'orbit_12',l:'Orbit 12km'},{k:'orbit_22',l:'Orbit 22km'},{k:'keep_range',l:'Keep Range'},{k:'burn_away',l:'Burn Away'}]" :key="'m-' + cmd.k">
+									<button
+										type="button"
+										@click="setLiveCommand(cmd.k)"
+										:class="liveCommand === cmd.k ? 'border-sky-400 bg-sky-500/25 text-white shadow-[0_0_10px_rgba(56,189,248,0.25)]' : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-slate-500'"
+										class="rounded-md border px-2.5 py-1 font-semibold cursor-pointer transition"
+										x-text="cmd.l"
+									></button>
+								</template>
+							</div>
+
+							<!-- EVE Active Module Icon Rack (Click icon to toggle; auto-stops when Cap or Charges run out) -->
+							<div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+								<template x-for="m in (liveState && liveState.modules ? liveState.modules : [])" :key="'lm-' + m.id">
+									<button
+										type="button"
+										@click="toggleLiveModule(m.id)"
+										:title="m.name + (m.cap_drain_gjs > 0 ? ' • -' + m.cap_drain_gjs + ' GJ/s' : '') + (m.uses_charges ? ' • Charges: ' + m.charges + '/' + m.max_charges : '') + (m.stopReason ? ' • Auto-stopped (' + m.stopReason + ')' : '')"
+										:class="m.active ? 'border-emerald-400 bg-emerald-500/15 shadow-[0_0_12px_rgba(52,211,153,0.45)]' : (m.stopReason === 'CAP' || m.stopReason === 'SCRAM' ? 'border-rose-400/70 bg-rose-950/50' : (m.stopReason === 'EMPTY' ? 'border-amber-400/70 bg-amber-950/50' : 'border-slate-700 bg-slate-950/70 hover:border-slate-500'))"
+										class="relative h-9 w-9 rounded-full border-2 p-0.5 cursor-pointer transition flex items-center justify-center shrink-0"
+									>
+										<img
+											:src="'https://images.evetech.net/types/' + m.type_id + '/icon?size=64'"
+											:alt="m.name"
+											:class="m.active ? 'opacity-100' : 'opacity-40 grayscale'"
+											class="h-7 w-7 rounded-full object-cover transition"
+										/>
+										<!-- Active pulsing status dot -->
+										<span
+											x-show="m.active"
+											class="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950"
+										></span>
+										<!-- Remaining Charges badge (Cap Booster / Ancillary Rep) -->
+										<span
+											x-show="m.uses_charges"
+											:class="m.charges > 0 ? 'bg-slate-900/95 text-amber-300 border-amber-400/50' : 'bg-rose-950 text-rose-200 border-rose-400/60'"
+											class="absolute -bottom-1 -right-1 rounded border px-1 text-[8.5px] leading-tight font-bold"
+											x-text="m.charges"
+										></span>
+										<!-- Auto-stop reason badge (CAP / SCRAM / EMPTY) -->
+										<span
+											x-show="!m.active && m.stopReason"
+											:class="m.stopReason === 'EMPTY' ? 'bg-amber-600 text-slate-950' : 'bg-rose-600 text-white'"
+											class="absolute -top-1.5 left-1/2 -translate-x-1/2 rounded px-1 text-[7.5px] leading-tight font-extrabold uppercase tracking-tight"
+											x-text="m.stopReason"
+										></span>
+									</button>
+								</template>
+								<button
+									type="button"
+									x-show="sim && sim.offense && (sim.offense.turret_dps > 0 || sim.offense.missile_dps > 0)"
+									@click="if (!liveBurnedOut) liveOverheat = !liveOverheat"
+									:disabled="liveBurnedOut"
+									:class="liveOverheat ? 'border-rose-400 bg-rose-500/30 text-white animate-pulse' : 'border-slate-700 bg-slate-950/60 text-slate-300'"
+									class="rounded-md border px-2.5 py-1.5 font-bold cursor-pointer transition disabled:opacity-40"
+									x-text="liveBurnedOut ? 'Burned Out' : ('🔥 Heat ' + Math.round(liveHeatPct) + '%')"
+								></button>
+								<span x-show="liveMode !== 'wave'" class="mx-1 text-slate-600">|</span>
+								<label x-show="liveMode !== 'wave'" class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyWeb" class="accent-sky-400"/><span>E-Web</span></label>
+								<label x-show="liveMode !== 'wave'" class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyScram" class="accent-amber-400"/><span>E-Scram</span></label>
+								<label x-show="liveMode !== 'wave'" class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" x-model="duelEnemyNeut" class="accent-rose-400"/><span>E-Neut</span></label>
+							</div>
+						</div>
+
+						<!-- Live Wave Target Roster Strip (Click pill or ship on canvas to lock primary target) -->
+						<div
+							x-show="liveMode === 'wave' && liveState && liveState.enemies && liveState.enemies.length > 0"
+							class="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-400/30 bg-slate-950/85 px-2.5 py-1.5 text-[10.5px] font-mono"
+						>
+							<span class="text-[10px] uppercase tracking-wider text-amber-300/90 mr-1">Targets (click to lock):</span>
+							<template x-for="en in (liveState ? liveState.enemies : [])" :key="en.id">
+								<button
+									type="button"
+									@click="lockLiveEnemy(en.id)"
+									:disabled="!en.alive"
+									:class="!en.alive ? 'border-slate-800 bg-slate-900/40 text-slate-500 line-through opacity-50 cursor-default' : (liveState && liveState.targetId === en.id ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_8px_rgba(251,191,36,0.3)] cursor-pointer' : 'border-rose-500/40 bg-rose-500/10 text-rose-200 hover:border-amber-400/60 cursor-pointer')"
+									class="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 transition"
+								>
+									<span x-text="!en.alive ? '✕' : (liveState && liveState.targetId === en.id ? '◎' : '•')"></span>
+									<span class="max-w-[140px] truncate font-semibold" x-text="en.name"></span>
+									<span class="text-[10px] opacity-85" x-text="en.alive ? (Math.round(en.hp / Math.max(1, en.maxHP) * 100) + '%') : '0%'"></span>
+									<span x-show="en.alive && en.hasScram" class="rounded bg-rose-500/30 px-1 text-[9px] text-rose-200">SCRAM</span>
+									<span x-show="en.alive && en.hasWeb" class="rounded bg-sky-500/30 px-1 text-[9px] text-sky-200">WEB</span>
+									<span x-show="en.alive && en.neutGJs > 0" class="rounded bg-violet-500/30 px-1 text-[9px] text-violet-200">NEUT</span>
+								</button>
+							</template>
+						</div>
+
+						<!-- Live Telemetry & Real-Time Shield/Armor/Hull/Cap/Enemy Bars -->
+						<div x-show="liveState" class="rounded-xl border border-slate-700/70 bg-slate-950/80 p-3 space-y-2.5">
+							<div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
+								<span>Range: <strong class="text-amber-300" x-text="(liveState ? liveState.distKM : 0) + ' km'"></strong></span>
+								<span>Transversal: <strong class="text-sky-300" x-text="(liveState ? liveState.transversalMS : 0) + ' m/s'"></strong></span>
+								<span>Angular: <strong class="text-violet-300" x-text="(liveState ? liveState.angularRadS : 0) + ' rad/s'"></strong></span>
+								<span class="inline-flex items-center gap-1.5">
+									<span>You: <strong class="text-emerald-300" x-text="(liveState ? liveState.pilotAppliedDPS : 0) + ' DPS'"></strong></span>
+									<span
+										x-show="liveState && liveState.pilotFireStatus === 'OK'"
+										class="text-[10px] text-slate-400"
+										x-text="liveState ? ('(Hit ' + liveState.pilotHitPct + '%)') : ''"
+									></span>
+									<span
+										x-show="liveState && liveState.pilotFireStatus && liveState.pilotFireStatus !== 'OK'"
+										class="rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-200"
+										x-text="liveState ? liveState.pilotFireStatus : ''"
+									></span>
+								</span>
+								<span>Hostile: <strong class="text-rose-300" x-text="(liveState ? liveState.enemyAppliedDPS : 0) + ' DPS'"></strong></span>
+							</div>
+
+							<div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-[10.5px] font-mono">
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-sky-300">Shield</span><span x-text="liveState ? (Math.round(liveState.pilot.shield / Math.max(1, liveState.pilot.maxShield) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-sky-400" :style="'width:' + (liveState ? (liveState.pilot.shield / Math.max(1, liveState.pilot.maxShield) * 100) : 100) + '%'"></div></div>
+								</div>
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-amber-300">Armor</span><span x-text="liveState ? (Math.round(liveState.pilot.armor / Math.max(1, liveState.pilot.maxArmor) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-amber-400" :style="'width:' + (liveState ? (liveState.pilot.armor / Math.max(1, liveState.pilot.maxArmor) * 100) : 100) + '%'"></div></div>
+								</div>
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-emerald-300">Hull</span><span x-text="liveState ? (Math.round(liveState.pilot.hull / Math.max(1, liveState.pilot.maxHull) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald-400" :style="'width:' + (liveState ? (liveState.pilot.hull / Math.max(1, liveState.pilot.maxHull) * 100) : 100) + '%'"></div></div>
+								</div>
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-yellow-300">Capacitor</span><span x-text="liveState ? (Math.round(liveState.pilot.cap / Math.max(1, liveState.pilot.maxCap) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-yellow-400" :style="'width:' + (liveState ? (liveState.pilot.cap / Math.max(1, liveState.pilot.maxCap) * 100) : 100) + '%'"></div></div>
+								</div>
+								<div>
+									<div class="flex justify-between mb-1"><span class="text-rose-300 truncate" x-text="liveState ? liveState.enemy.name : 'Hostile'"></span><span x-text="liveState ? (Math.round(liveState.enemy.hp / Math.max(1, liveState.enemy.maxHP) * 100) + '%') : '100%'"></span></div>
+									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-rose-500" :style="'width:' + (liveState ? (liveState.enemy.hp / Math.max(1, liveState.enemy.maxHP) * 100) : 100) + '%'"></div></div>
+								</div>
+							</div>
+						</div>
 					</div>
 				</div>
 			</div>

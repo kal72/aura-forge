@@ -143,3 +143,112 @@ func TestComputeFitSimulation_EHPAlignCapAndFactionHole(t *testing.T) {
 		t.Errorf("expected TotalFitCostISK=16700000, got %.2f", res.TotalFitCostISK)
 	}
 }
+
+func TestComputeFitSimulation_CapBoosterAndChargeModifiers(t *testing.T) {
+	ship := &ItemSpecDetail{
+		TypeID:   2006,
+		Name:     "Omen",
+		IsShip:   true,
+		Mass:     11_000_000,
+		Slots:    SlotLayout{HighSlots: 5, MidSlots: 3, LowSlots: 5, RigSlots: 3, TurretSlots: 5},
+		Attributes: map[int32]float64{
+			48: 350, 11: 950, 263: 1400, 265: 2000, 9: 1600,
+			482: 1400, 55: 280_000, 37: 250, 70: 0.55,
+		},
+	}
+	laser := &ItemSpecDetail{
+		TypeID: 3512, Name: "Focused Medium Pulse Laser II", GroupName: "Energy Weapon", TechLevel: 2,
+		Attributes: map[int32]float64{50: 30, 30: 110, 6: 12, 73: 4000, 51: 4000, 64: 2.0, 54: 12000, 158: 3000},
+	}
+	scorch := &ItemSpecDetail{
+		TypeID: 12814, Name: "Scorch M", GroupName: "Frequency Crystal", TechLevel: 2,
+		Attributes: map[int32]float64{114: 24, 118: 12, 120: 1.50, 604: 0.80},
+	}
+	capBooster := &ItemSpecDetail{
+		TypeID: 2024, Name: "Medium Capacitor Booster II", GroupName: "Capacitor Booster", TechLevel: 2,
+		Attributes: map[int32]float64{50: 25, 30: 30, 73: 10000},
+	}
+	capCharge := &ItemSpecDetail{
+		TypeID: 11289, Name: "Navy Cap Booster 800", GroupName: "Capacitor Booster Charge",
+		Attributes: map[int32]float64{67: 800},
+	}
+
+	// Without Cap Booster charge vs with Cap Booster 800 loaded
+	fitNoCap := ShipFit{
+		ShipTypeID:   2006,
+		ShipName:     "Omen",
+		SkillProfile: SkillProfileAll5,
+		Modules: []FitModuleSlot{
+			{SlotKind: SlotHigh, SlotIndex: 0, TypeID: 3512, Name: laser.Name, ChargeTypeID: 12814, ChargeName: scorch.Name, State: ModuleActive},
+			{SlotKind: SlotHigh, SlotIndex: 1, TypeID: 3512, Name: laser.Name, ChargeTypeID: 12814, ChargeName: scorch.Name, State: ModuleActive},
+			{SlotKind: SlotHigh, SlotIndex: 2, TypeID: 3512, Name: laser.Name, ChargeTypeID: 12814, ChargeName: scorch.Name, State: ModuleActive},
+		},
+	}
+	fitWithCap := fitNoCap
+	fitWithCap.Modules = append(append([]FitModuleSlot{}, fitNoCap.Modules...), FitModuleSlot{
+		SlotKind: SlotMid, SlotIndex: 0, TypeID: 2024, Name: capBooster.Name, ChargeTypeID: 11289, ChargeName: capCharge.Name, State: ModuleActive,
+	})
+
+	specs := map[int32]*ItemSpecDetail{3512: laser, 12814: scorch, 2024: capBooster, 11289: capCharge}
+	resNoCap := ComputeFitSimulation(fitNoCap, ship, specs, "Jita 4-4")
+	resWithCap := ComputeFitSimulation(fitWithCap, ship, specs, "Jita 4-4")
+
+	// Scorch M (1.5x) + Sharpshooter V (+25%): 12km * 1.5 * 1.25 = 22.5km
+	if math.Abs(resNoCap.Offense.OptimalRangeKM-22.5) > 0.1 {
+		t.Fatalf("expected OptimalRangeKM=22.5 with Scorch M + Sharpshooter V, got %.2f", resNoCap.Offense.OptimalRangeKM)
+	}
+	// Cap Booster 800 (80 GJ/s injection) must noticeably lower net cap drain
+	if resWithCap.Capacitor.ActiveDrainGJs >= resNoCap.Capacitor.ActiveDrainGJs {
+		t.Fatalf("expected Cap Booster to reduce net cap drain: without=%.1f, with=%.1f", resNoCap.Capacitor.ActiveDrainGJs, resWithCap.Capacitor.ActiveDrainGJs)
+	}
+}
+
+func TestCCPStandard_CapTimeToEmptyAndPropulsionAndAmpScoping(t *testing.T) {
+	// 1) Unstable capacitor must follow the recharge curve: heavier drain empties strictly faster.
+	slow := simulateCapTimeToEmpty(1000, 300, 12)
+	fast := simulateCapTimeToEmpty(1000, 300, 30)
+	if !(fast < slow) || fast <= 0 {
+		t.Fatalf("expected heavier drain to empty sooner: slow=%.1fs fast=%.1fs", slow, fast)
+	}
+
+	ship := &ItemSpecDetail{
+		TypeID: 1, Name: "Test Cruiser", IsShip: true, Mass: 10_000_000,
+		Slots:      SlotLayout{HighSlots: 4, MidSlots: 3, LowSlots: 3, TurretSlots: 4},
+		Attributes: map[int32]float64{48: 400, 11: 1000, 263: 1000, 265: 1000, 9: 1000, 482: 1000, 55: 300000, 37: 200, 70: 0.5},
+	}
+	ab := &ItemSpecDetail{TypeID: 10, Name: "10MN Afterburner II", Attributes: map[int32]float64{20: 135, 567: 10_000_000, 50: 1, 30: 1}}
+	heatSink := &ItemSpecDetail{TypeID: 11, Name: "Heat Sink II", Attributes: map[int32]float64{64: 1.15, 204: 0.9, 50: 1, 30: 1}}
+	bcs := &ItemSpecDetail{TypeID: 12, Name: "Ballistic Control System II", Attributes: map[int32]float64{213: 1.1, 204: 0.9, 50: 1, 30: 1}}
+	laser := &ItemSpecDetail{TypeID: 13, Name: "Medium Pulse Laser II", GroupName: "Energy Weapon",
+		Attributes: map[int32]float64{64: 2.0, 51: 4000, 54: 10000, 158: 5000, 50: 1, 30: 1}}
+	specs := map[int32]*ItemSpecDetail{10: ab, 11: heatSink, 12: bcs, 13: laser}
+
+	base := ShipFit{ShipTypeID: 1, ShipName: "Test Cruiser", SkillProfile: SkillProfileAll0, Modules: []FitModuleSlot{
+		{SlotKind: SlotHigh, SlotIndex: 0, TypeID: 13, Name: laser.Name, State: ModuleActive},
+	}}
+	withBCS := base
+	withBCS.Modules = append(append([]FitModuleSlot{}, base.Modules...), FitModuleSlot{SlotKind: SlotLow, SlotIndex: 0, TypeID: 12, Name: bcs.Name, State: ModuleActive})
+	withHS := base
+	withHS.Modules = append(append([]FitModuleSlot{}, base.Modules...), FitModuleSlot{SlotKind: SlotLow, SlotIndex: 0, TypeID: 11, Name: heatSink.Name, State: ModuleActive})
+
+	r0 := ComputeFitSimulation(base, ship, specs, "Jita")
+	rB := ComputeFitSimulation(withBCS, ship, specs, "Jita")
+	rH := ComputeFitSimulation(withHS, ship, specs, "Jita")
+
+	// 2) Ballistic Control System must NOT boost turrets; Heat Sink MUST.
+	if rB.Offense.TurretDPS != r0.Offense.TurretDPS {
+		t.Fatalf("BCS must not affect turret DPS: base=%.2f bcs=%.2f", r0.Offense.TurretDPS, rB.Offense.TurretDPS)
+	}
+	if rH.Offense.TurretDPS <= r0.Offense.TurretDPS {
+		t.Fatalf("Heat Sink must boost turret DPS: base=%.2f hs=%.2f", r0.Offense.TurretDPS, rH.Offense.TurretDPS)
+	}
+
+	// 3) Afterburner bonus scales with thrust/mass: 135% x (10MN / 10,000,000kg) = +135%.
+	fAB := base
+	fAB.Modules = append(append([]FitModuleSlot{}, base.Modules...), FitModuleSlot{SlotKind: SlotMid, SlotIndex: 0, TypeID: 10, Name: ab.Name, State: ModuleActive})
+	rA := ComputeFitSimulation(fAB, ship, specs, "Jita")
+	want := 200.0 * (1.0 + 1.35)
+	if math.Abs(rA.Navigation.MaxVelocityMS-want) > 2 {
+		t.Fatalf("expected AB velocity ~%.0f m/s, got %.0f", want, rA.Navigation.MaxVelocityMS)
+	}
+}

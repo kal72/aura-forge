@@ -34,8 +34,12 @@ func (h *Handlers) HandleTacticalShips(w http.ResponseWriter, r *http.Request) {
 // HandleTacticalModules returns local SDE modules/rigs/drones/charges for the active wheel slot.
 func (h *Handlers) HandleTacticalModules(w http.ResponseWriter, r *http.Request) {
 	slot := r.URL.Query().Get("slot")
+	ammoType := strings.TrimSpace(r.URL.Query().Get("ammo_type"))
+	if strings.EqualFold(slot, "charge") && ammoType != "" && ammoType != "all" {
+		slot = "charge:" + strings.ToLower(ammoType)
+	}
 	q := r.URL.Query().Get("q")
-	items := h.svc.SearchTacticalModules(r.Context(), slot, q, 36)
+	items := h.svc.SearchTacticalModules(r.Context(), slot, q, 48)
 	h.writeJSON(w, http.StatusOK, map[string]any{"modules": items})
 }
 
@@ -120,6 +124,79 @@ func (h *Handlers) HandleTacticalDuel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.svc.SimulateTacticalDuel(r.Context(), req)
+	if err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, res)
+}
+
+// HandleTacticalNPCs returns searchable EVE Online combat NPC ships from local SDE + built-in CCP NPC catalog.
+func (h *Handlers) HandleTacticalNPCs(w http.ResponseWriter, r *http.Request) {
+	faction := r.URL.Query().Get("faction")
+	q := r.URL.Query().Get("q")
+	npcs := h.svc.SearchTacticalNPCs(r.Context(), faction, q, 40)
+	h.writeJSON(w, http.StatusOK, map[string]any{"npcs": npcs})
+}
+
+// HandleTacticalListPVESites returns curated built-in multi-wave PvE sites + user-saved custom sites.
+func (h *Handlers) HandleTacticalListPVESites(w http.ResponseWriter, r *http.Request) {
+	sites := h.svc.ListTacticalPVESites(r.Context(), 0)
+	h.writeJSON(w, http.StatusOK, map[string]any{"sites": sites})
+}
+
+// HandleTacticalSavePVESite saves a user's custom multi-wave PvE site into PostgreSQL.
+func (h *Handlers) HandleTacticalSavePVESite(w http.ResponseWriter, r *http.Request) {
+	var rec domain.PVESiteRecord
+	if err := json.NewDecoder(r.Body).Decode(&rec); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid PvE site JSON payload"})
+		return
+	}
+	saved, err := h.svc.SaveTacticalPVESite(r.Context(), rec)
+	if err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{"site": saved})
+}
+
+// HandleTacticalDeletePVESite deletes a user-owned custom PvE site from PostgreSQL.
+func (h *Handlers) HandleTacticalDeletePVESite(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid site id"})
+		return
+	}
+	if err := h.svc.DeleteTacticalPVESite(r.Context(), id); err != nil {
+		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+}
+
+// HandleTacticalWave runs a multi-enemy PvE / Abyssal wave room simulation.
+func (h *Handlers) HandleTacticalWave(w http.ResponseWriter, r *http.Request) {
+	var req domain.WaveSimRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid wave simulation payload"})
+		return
+	}
+	res, err := h.svc.SimulateTacticalWave(r.Context(), req)
+	if err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, res)
+}
+
+// HandleTacticalGank runs a High-Sec CONCORD gank survival simulation.
+func (h *Handlers) HandleTacticalGank(w http.ResponseWriter, r *http.Request) {
+	var req domain.GankSimRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid gank simulation payload"})
+		return
+	}
+	res, err := h.svc.SimulateTacticalGank(r.Context(), req)
 	if err != nil {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -256,4 +333,19 @@ func (h *Handlers) HandleTacticalItemInfo(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.writeJSON(w, http.StatusOK, res)
+}
+
+// HandleTacticalSkills returns searchable EVE Online skills with CCP SDE Dogma rank, attributes, and modifiers.
+func (h *Handlers) HandleTacticalSkills(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	group := strings.TrimSpace(r.URL.Query().Get("group"))
+	skills, err := h.svc.SearchTacticalSkills(r.Context(), q, group, 200)
+	if err != nil {
+		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{
+		"count":  len(skills),
+		"skills": skills,
+	})
 }

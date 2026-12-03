@@ -23,6 +23,14 @@ func NewPublicMarketClient(client *Client) *PublicMarketClient {
 	return &PublicMarketClient{client: client}
 }
 
+// IsInDowntime reports whether the underlying ESI client recently detected CCP Daily Downtime.
+func (p *PublicMarketClient) IsInDowntime() (bool, string) {
+	if p == nil || p.client == nil {
+		return false, ""
+	}
+	return p.client.IsInDowntime()
+}
+
 type esiUniverseIDsResponse struct {
 	InventoryTypes []struct {
 		ID   int32  `json:"id"`

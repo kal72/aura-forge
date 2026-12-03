@@ -273,6 +273,18 @@ var eveWikiEntries = []wikiEntry{
 		TipID:      "Seluruh panggilan Public ESI dilindungi cache PostgreSQL (esi_cache), ETag/304, deduplikasi singleflight, dan proteksi error-limit.",
 	},
 
+	{
+		Category:   "industry",
+		Term:       "Reprocessing & Profit Analyzer (Sell Raw vs. Reprocess vs. Own Manufacturing)",
+		BadgeText:  "REPROCESS",
+		BadgeClass: "border-emerald-400/45 bg-emerald-500/20 text-emerald-200 font-bold",
+		WhereUsed:  "Reprocessing & Profit (/reprocess) & Pilot Hub → Inventory / Hangar",
+		DescEN:     "Compares selling raw ore/loot/modules directly against reprocessing them into minerals after Facility Base Yield, Reprocessing/Efficiency/Ore/Scrapmetal skills, Implant bonus, Reprocessing Tax, Broker Fee, and Sales Tax. Supports three exit modes: Immediate (Highest Buy Order), Sell Order, and Own Manufacturing (valuing minerals at Sell Order purchase cost saved with zero sales tax).",
+		DescID:     "Membandingkan jual mentah (ore/loot/modul) melawan hasil Reprocess menjadi mineral setelah menghitung Base Yield fasilitas, skill Reprocessing/Efficiency/Ore/Scrapmetal, bonus Implant, Reprocessing Tax, Broker Fee, dan Sales Tax. Mendukung 3 mode: Immediate (Buy Order), Sell Order, dan Own Manufacturing (menilai mineral sebesar harga beli yang dihemat tanpa pajak jual).",
+		TipEN:      "Ore/Ice scales with facility rigs, implants, and Reprocessing/Efficiency/Ore skills; Modules & Loot only scale with Scrapmetal Processing (50% base, max 55%). BPCs are automatically excluded.",
+		TipID:      "Ore/Ice dipengaruhi rig fasilitas, implant, dan skill Reprocessing/Efficiency/Ore; Modul & Loot hanya dipengaruhi Scrapmetal Processing (dasar 50%, maks 55%). BPC otomatis dikecualikan.",
+	},
+
 	// 2. MARKET & TRADING
 	{
 		Category:   "market",
@@ -838,8 +850,8 @@ var eveWikiEntries = []wikiEntry{
 		BadgeText:  "AURA TACTICAL",
 		BadgeClass: "border-sky-400/50 bg-sky-500/20 text-sky-200 font-bold",
 		WhereUsed:  "/tactical",
-		DescEN:     "Dedicated fullscreen EVE Online ship fitting and combat simulation studio accessible from the topbar Studio Switcher. Features a curved-trapezoid Orbital Fitting Wheel with segmented CPU, Powergrid, and Calibration arc gauges, official EVE Stacking Penalty math, Capacitor stability ring, 3×4 Resistance Heatmap with PvE Pirate Faction hole detection, 2D Combat Radar + synced Range-DPS curve, 1v1 Duel Timeline Scrubber, Embedded AI Tactical Strategist with 1-click module swaps, D-Scan Threat Radar, Combat Log Autopsy, Fly Today (T2→Meta) auto-downgrade, and Combat ROI Payback Bridge.",
-		DescID:     "Studio fitting kapal dan simulasi tempur EVE Online layar penuh yang dapat diakses lewat Studio Switcher di topbar. Dilengkapi Orbital Fitting Wheel trapesium melengkung dengan busur gauge CPU, Powergrid, dan Calibration tersegmen, rumus resmi EVE Stacking Penalty, cincin stabilitas Capacitor, heatmap resistensi 3×4 dengan deteksi lubang resistensi faksi PvE, 2D Combat Radar + kurva Range-DPS tersinkron, 1v1 Duel Timeline Scrubber, Embedded AI Tactical Strategist dengan swap modul 1-klik, D-Scan Threat Radar, Combat Log Autopsy, Fly Today (T2→Meta), dan Combat ROI Payback Bridge.",
+		DescEN:     "Dedicated fullscreen EVE Online ship fitting and combat simulation studio accessible from the topbar Studio Switcher. Features a curved-trapezoid Orbital Fitting Wheel with segmented CPU, Powergrid, and Calibration arc gauges, official CCP Stacking Penalty, Turret/Missile/Drone application, Targeting & Sensors telemetry, Capacitor stability ring, 3×4 Resistance Heatmap, standalone 2D Combat Radar, 1v1 & Fit-vs-Fit Duel Simulator with Auto Tactical Advisor (2–46 km sweet-spot sweep), Multi-Enemy PvE/Abyssal Wave & High-Sec CONCORD Gank Simulator, Real-Time 60 fps Live Flight & Combat Sandbox, Embedded AI Tactical Strategist, D-Scan Threat Radar, Combat Log Autopsy, and Fly Today (T2→Meta).",
+		DescID:     "Studio fitting kapal dan simulasi tempur EVE Online layar penuh yang dapat diakses lewat Studio Switcher di topbar. Dilengkapi Orbital Fitting Wheel trapesium melengkung dengan gauge CPU, Powergrid, dan Calibration, rumus resmi CCP Stacking Penalty, aplikasi Turret/Missile/Drone, telemetri Targeting & Sensors, cincin Capacitor, heatmap resistensi 3×4, 2D Combat Radar terpisah, 1v1 & Fit-vs-Fit Duel Simulator + Auto Tactical Advisor (sweep sweet-spot 2–46 km), Multi-Enemy PvE/Abyssal Wave & High-Sec CONCORD Gank Simulator, Real-Time 60 fps Live Flight & Combat Sandbox, Embedded AI Tactical Strategist, D-Scan Threat Radar, Combat Log Autopsy, dan Fly Today (T2→Meta).",
 		TipEN:      "Drag modules directly from the left drawer onto any slot on the Orbital Wheel, double-click a fitted module to cycle Active / Overheat / Offline, and switch PvE target profiles (Guristas, Sansha, Blood Raiders, Serpentis, Angel, Triglavian) to spot resistance holes before undocking.",
 		TipID:      "Seret modul langsung dari panel kiri ke slot di Orbital Wheel, klik ganda modul terpasang untuk mengganti status Active / Overheat / Offline, lalu pilih profil faksi PvE (Guristas, Sansha, Blood Raiders, Serpentis, Angel, Triglavian) untuk mendeteksi lubang resistensi sebelum undock.",
 	},
@@ -936,7 +948,7 @@ func WikiPage(mode service.ModeInfo) templ.Component {
 				var templ_7745c5c3_Var3 string
 				templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.JoinStringErrs(searchBlob)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1591, Col: 30}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1603, Col: 30}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var3))
 				if templ_7745c5c3_Err != nil {
@@ -949,7 +961,7 @@ func WikiPage(mode service.ModeInfo) templ.Component {
 				var templ_7745c5c3_Var4 string
 				templ_7745c5c3_Var4, templ_7745c5c3_Err = templ.JoinStringErrs("matches('" + item.Category + "', $el.dataset.search)")
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1592, Col: 69}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1604, Col: 69}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var4))
 				if templ_7745c5c3_Err != nil {
@@ -962,7 +974,7 @@ func WikiPage(mode service.ModeInfo) templ.Component {
 				var templ_7745c5c3_Var5 string
 				templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(item.Term)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1597, Col: 73}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1609, Col: 73}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 				if templ_7745c5c3_Err != nil {
@@ -997,7 +1009,7 @@ func WikiPage(mode service.ModeInfo) templ.Component {
 				var templ_7745c5c3_Var8 string
 				templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(item.BadgeText)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1599, Col: 25}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1611, Col: 25}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
 				if templ_7745c5c3_Err != nil {
@@ -1010,7 +1022,7 @@ func WikiPage(mode service.ModeInfo) templ.Component {
 				var templ_7745c5c3_Var9 string
 				templ_7745c5c3_Var9, templ_7745c5c3_Err = templ.JoinStringErrs(item.WhereUsed)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1603, Col: 24}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1615, Col: 24}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var9))
 				if templ_7745c5c3_Err != nil {
@@ -1023,7 +1035,7 @@ func WikiPage(mode service.ModeInfo) templ.Component {
 				var templ_7745c5c3_Var10 string
 				templ_7745c5c3_Var10, templ_7745c5c3_Err = templ.JoinStringErrs(item.DescEN)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1606, Col: 21}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1618, Col: 21}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var10))
 				if templ_7745c5c3_Err != nil {
@@ -1036,7 +1048,7 @@ func WikiPage(mode service.ModeInfo) templ.Component {
 				var templ_7745c5c3_Var11 string
 				templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(item.DescID)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1609, Col: 21}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1621, Col: 21}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
 				if templ_7745c5c3_Err != nil {
@@ -1049,7 +1061,7 @@ func WikiPage(mode service.ModeInfo) templ.Component {
 				var templ_7745c5c3_Var12 string
 				templ_7745c5c3_Var12, templ_7745c5c3_Err = templ.JoinStringErrs(item.TipEN)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1615, Col: 48}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1627, Col: 48}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var12))
 				if templ_7745c5c3_Err != nil {
@@ -1062,7 +1074,7 @@ func WikiPage(mode service.ModeInfo) templ.Component {
 				var templ_7745c5c3_Var13 string
 				templ_7745c5c3_Var13, templ_7745c5c3_Err = templ.JoinStringErrs(item.TipID)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1616, Col: 56}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/wiki.templ`, Line: 1628, Col: 56}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var13))
 				if templ_7745c5c3_Err != nil {

@@ -67,9 +67,80 @@ type ManufacturingOpportunity struct {
 	IsPriceSpike      bool               `json:"is_price_spike,omitempty"`
 	PriceSpikePct     float64            `json:"price_spike_pct,omitempty"`
 	NeedsInventionBPC bool               `json:"needs_invention_bpc,omitempty"`
+	EstimatedBPCCost  float64            `json:"estimated_bpc_cost,omitempty"`
+	EstDaysToSell     float64            `json:"est_days_to_sell,omitempty"`
+	LiquidityWarning  string             `json:"liquidity_warning,omitempty"`
 	SellOrdersCount   int                `json:"sell_orders_count,omitempty"`
 	EstimatedRelists  int                `json:"estimated_relists,omitempty"`
 	Verdict           OpportunityVerdict `json:"verdict"`
+}
+
+// EstimateConservativeT2BPCCost returns a realistic per-run T2 BPC / Invention cost floor when the pilot
+// does not already own a T2 BPC, preventing inflated T2 margins that become net losses when buying Contract BPCs.
+func EstimateConservativeT2BPCCost(category string, productUnitSell float64, outputQtyPerRun int) float64 {
+	if outputQtyPerRun <= 0 {
+		outputQtyPerRun = 1
+	}
+	grossPerRun := productUnitSell * float64(outputQtyPerRun)
+	if strings.EqualFold(strings.TrimSpace(category), "Ships") {
+		pctFloor := grossPerRun * 0.18
+		if pctFloor > 3_000_000.0 {
+			return RoundISK(pctFloor)
+		}
+		return 3_000_000.0
+	}
+	pctFloor := grossPerRun * 0.20
+	if pctFloor > 400_000.0 {
+		return RoundISK(pctFloor)
+	}
+	return 400_000.0
+}
+
+// EstimateDaysToSell computes conservative expected days to liquidate a manufactured batch
+// accounting for active hub seller competition (realistic market share without 24/7 undercut botting).
+func EstimateDaysToSell(outputQty int, dailyVol float64, sellOrders int) float64 {
+	if outputQty <= 0 {
+		return 0
+	}
+	if dailyVol <= 0 {
+		return 99.9
+	}
+	effCompetitors := math.Max(3.0, float64(sellOrders)*0.5)
+	dailyShare := dailyVol / effCompetitors
+	if dailyShare <= 0 {
+		return 99.9
+	}
+	days := float64(outputQty) / dailyShare
+	if days > 99.9 {
+		days = 99.9
+	}
+	return math.Round(days*10) / 10
+}
+
+// IsLiquidForBeginner verifies that an item has healthy daily volume, manageable seller crowding,
+// and fast enough turnover (<= 3.5 days) so beginner capital does not lock up or bleed relist fees.
+func IsLiquidForBeginner(category string, dailyVol float64, sellOrders int, estDaysToSell float64) (bool, string) {
+	isShip := strings.EqualFold(strings.TrimSpace(category), "Ships")
+	minVol := 25.0
+	minVolPerSeller := 1.0
+	if isShip {
+		minVol = 8.0
+		minVolPerSeller = 0.5
+	}
+	if dailyVol < minVol {
+		return false, "Low daily volume (slow mover risk)"
+	}
+	sellers := sellOrders
+	if sellers < 1 {
+		sellers = 1
+	}
+	if dailyVol/float64(sellers) < minVolPerSeller {
+		return false, "Crowded sellers vs daily volume (high undercut risk)"
+	}
+	if estDaysToSell > 3.5 {
+		return false, "Slow batch turnover (>3.5 days to sell)"
+	}
+	return true, ""
 }
 
 // StationTradeOpportunity represents one station-trading flip candidate (Buy Order -> Sell Order) at any trade hub.

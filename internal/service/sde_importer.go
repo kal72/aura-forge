@@ -208,6 +208,30 @@ func (s *CopilotService) runOfficialCCPSDEImport(ctx context.Context, metaURL, z
 		}
 	}
 
+	// 4B. Parse & upsert reprocessing materials (typeMaterials.jsonl)
+	if repRepo, ok := s.sde.(domain.SDEReprocessRepository); ok && repRepo != nil {
+		if repMats, repCount, rErr := ParseCCPSDEReprocessMaterials(tmpPath); rErr == nil && len(repMats) > 0 {
+			s.sdeImport.setStage("saving", fmt.Sprintf("Saving %d reprocessing material recipes (%d lines) to PostgreSQL...", len(repMats), repCount))
+			if err := repRepo.UpsertReprocessMaterials(ctx, repMats); err != nil {
+				log.Printf("[WARN] Failed upserting CCP SDE reprocessing materials: %v", err)
+			} else {
+				log.Printf("[INFO] Imported %d reprocessing items (%d output material lines) from typeMaterials.jsonl.", len(repMats), repCount)
+			}
+		}
+	}
+
+	// 4C. Parse & upsert skill catalog + Dogma modifiers (types.jsonl cat=16 + typeDogma.jsonl + dogmaEffects.jsonl)
+	if skillRepo, ok := s.sde.(domain.SDESkillRepository); ok && skillRepo != nil {
+		if skills, sErr := ParseCCPSDESkills(tmpPath); sErr == nil && len(skills) > 0 {
+			s.sdeImport.setStage("saving", fmt.Sprintf("Saving %d EVE Online skills & Dogma modifiers to PostgreSQL...", len(skills)))
+			if err := skillRepo.UpsertSDESkills(ctx, skills); err != nil {
+				log.Printf("[WARN] Failed upserting CCP SDE skills catalog: %v", err)
+			} else {
+				log.Printf("[INFO] Imported %d published EVE skills with Dogma modifiers from CCP SDE.", len(skills))
+			}
+		}
+	}
+
 	if ext, ok := s.sde.(domain.SDEExtendedRepository); ok && ext != nil {
 		_ = ext.SaveSDEMetadata(ctx, &domain.SDEMetadata{
 			BuildNumber:     buildNum,
@@ -664,7 +688,10 @@ func ParseCCPSDEZipFull(zipPath string) (
 			continue
 		}
 		if gm, ok := groups[t.GroupID]; ok {
-			if strings.EqualFold(rawCatNames[gm.CategoryID], "Blueprint") {
+			rawCat := rawCatNames[gm.CategoryID]
+			if strings.EqualFold(rawCat, "Blueprint") {
+				neededTypeIDs[tid] = struct{}{}
+			} else if strings.EqualFold(rawCat, "Entity") && isCombatNPCEntityGroup(gm.Name) {
 				neededTypeIDs[tid] = struct{}{}
 			}
 		}
@@ -833,6 +860,8 @@ func normalizeMarketTypeCategory(rawCat, groupName string) string {
 		return "Fighters"
 	case "subsystem":
 		return "Subsystems"
+	case "entity":
+		return "NPC Entities"
 	case "accessories", "special edition assets", "plex":
 		return "Commodities & PI"
 	case "":
@@ -871,6 +900,103 @@ func normalizeSDECategory(raw string) string {
 	}
 }
 
+type ccpTypeMaterialEntry struct {
+	MaterialTypeID int32 `json:"materialTypeID"`
+	TypeID         int32 `json:"typeID"`
+	Quantity       int   `json:"quantity"`
+}
+
+type ccpTypeMaterialsRow struct {
+	Key       int32                  `json:"_key"`
+	Materials []ccpTypeMaterialEntry `json:"materials"`
+}
+
+// ParseCCPSDEReprocessMaterials reads typeMaterials.jsonl from an official CCP SDE JSONL ZIP archive
+// and returns base reprocessing material outputs keyed by source TypeID.
+func ParseCCPSDEReprocessMaterials(zipPath string) (map[int32][]domain.SDEReprocessMaterial, int, error) {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, 0, fmt.Errorf("opening CCP SDE zip for typeMaterials: %w", err)
+	}
+	defer zr.Close()
+
+	var target *zip.File
+	for _, f := range zr.File {
+		if strings.EqualFold(filepath.Base(f.Name), "typematerials.jsonl") {
+			target = f
+			break
+		}
+	}
+	if target == nil {
+		return nil, 0, fmt.Errorf("typeMaterials.jsonl not found in CCP SDE zip")
+	}
+
+	rc, err := target.Open()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rc.Close()
+
+	out := make(map[int32][]domain.SDEReprocessMaterial, 12000)
+	totalLines := 0
+	sc := bufio.NewScanner(rc)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var row ccpTypeMaterialsRow
+		if json.Unmarshal(line, &row) != nil || row.Key <= 0 || len(row.Materials) == 0 {
+			continue
+		}
+		mats := make([]domain.SDEReprocessMaterial, 0, len(row.Materials))
+		for _, m := range row.Materials {
+			matID := m.MaterialTypeID
+			if matID <= 0 {
+				matID = m.TypeID
+			}
+			if matID <= 0 || m.Quantity <= 0 {
+				continue
+			}
+			mats = append(mats, domain.SDEReprocessMaterial{
+				TypeID:         row.Key,
+				MaterialTypeID: matID,
+				Quantity:       m.Quantity,
+			})
+			totalLines++
+		}
+		if len(mats) > 0 {
+			out[row.Key] = mats
+		}
+	}
+	return out, totalLines, sc.Err()
+}
+
+func isCombatNPCEntityGroup(groupName string) bool {
+	g := strings.ToLower(strings.TrimSpace(groupName))
+	if g == "" {
+		return false
+	}
+	// Exclude non-combat scenery/celestial entities
+	for _, skip := range []string{"billboard", "beacon", "gate", "container", "wreck", "asteroid", "celestial", "concord", "customs", "sentry", "spawn", "effect", "cloud", "banner"} {
+		if strings.Contains(g, skip) && !strings.Contains(g, "asteroid ") {
+			return false
+		}
+	}
+	for _, kw := range []string{
+		"sansha", "guristas", "serpentis", "angel", "blood raider", "rogue drone",
+		"triglavian", "abyssal", "sleeper", "drifter", "mordu", "mercenary",
+		"mission", "deadspace", "officer", "commander", "incursion", "burner",
+		"pirate", "asteroid", "faction",
+	} {
+		if strings.Contains(g, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 func inferTechLevel(metaGroupID int, name string) int {
 	switch metaGroupID {
 	case 2:
@@ -882,4 +1008,222 @@ func inferTechLevel(metaGroupID int, name string) int {
 		return 2
 	}
 	return 1
+}
+
+type ccpSkillTypeRow struct {
+	Key         int32           `json:"_key"`
+	GroupID     int32           `json:"groupID"`
+	Name        localizedString `json:"name"`
+	Description localizedString `json:"description"`
+	Published   bool            `json:"published"`
+}
+
+type ccpTypeDogmaRow struct {
+	Key             int32 `json:"_key"`
+	DogmaAttributes []struct {
+		AttributeID int32   `json:"attributeID"`
+		Value       float64 `json:"value"`
+	} `json:"dogmaAttributes"`
+	DogmaEffects []struct {
+		EffectID int32 `json:"effectID"`
+	} `json:"dogmaEffects"`
+}
+
+type ccpDogmaModifierRow struct {
+	Domain               string `json:"domain"`
+	Func                 string `json:"func"`
+	ModifiedAttributeID  int32  `json:"modifiedAttributeID"`
+	ModifyingAttributeID int32  `json:"modifyingAttributeID"`
+	Operator             any    `json:"operator"`
+	SkillTypeID          int32  `json:"skillTypeID"`
+	GroupID              int32  `json:"groupID"`
+}
+
+type ccpDogmaEffectRow struct {
+	Key          int32                `json:"_key"`
+	EffectName   string               `json:"effectName"`
+	ModifierInfo []ccpDogmaModifierRow `json:"modifierInfo"`
+}
+
+func parseDogmaOperator(v any) int {
+	switch x := v.(type) {
+	case float64:
+		return int(x)
+	case int:
+		return x
+	case string:
+		switch strings.ToLower(strings.TrimSpace(x)) {
+		case "postpercent":
+			return 6
+		case "modadd":
+			return 2
+		case "modsub":
+			return 3
+		case "postmul":
+			return 4
+		case "premul":
+			return 0
+		}
+	}
+	return 0
+}
+
+// ParseCCPSDESkills extracts all published EVE Online skills (categoryID=16) along with their
+// Dogma rank/attributes (typeDogma.jsonl) and modifier rules (dogmaEffects.jsonl) from the official CCP SDE ZIP.
+func ParseCCPSDESkills(zipPath string) ([]domain.SDESkill, error) {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, fmt.Errorf("opening CCP SDE zip for skills: %w", err)
+	}
+	defer zr.Close()
+
+	findFile := func(target string) *zip.File {
+		tLower := strings.ToLower(target)
+		for _, f := range zr.File {
+			if strings.EqualFold(filepath.Base(f.Name), tLower) {
+				return f
+			}
+		}
+		return nil
+	}
+
+	readLines := func(target string, fn func(line []byte)) error {
+		f := findFile(target)
+		if f == nil {
+			return fmt.Errorf("%s not found in CCP SDE zip", target)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		defer rc.Close()
+		sc := bufio.NewScanner(rc)
+		sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+		for sc.Scan() {
+			b := sc.Bytes()
+			if len(b) == 0 {
+				continue
+			}
+			fn(b)
+		}
+		return sc.Err()
+	}
+
+	// 1. Groups belonging to Skill category (categoryID = 16)
+	skillGroups := make(map[int32]string, 40)
+	_ = readLines("groups.jsonl", func(line []byte) {
+		var row ccpGroupRow
+		if json.Unmarshal(line, &row) == nil && row.Key > 0 && row.CategoryID == 16 {
+			skillGroups[row.Key] = strings.TrimSpace(string(row.Name))
+		}
+	})
+	if len(skillGroups) == 0 {
+		return nil, nil
+	}
+
+	// 2. Published Skill types from types.jsonl
+	skillsByID := make(map[int32]*domain.SDESkill, 600)
+	if err := readLines("types.jsonl", func(line []byte) {
+		var row ccpSkillTypeRow
+		if json.Unmarshal(line, &row) != nil || row.Key <= 0 || !row.Published {
+			return
+		}
+		gName, ok := skillGroups[row.GroupID]
+		if !ok {
+			return
+		}
+		name := strings.TrimSpace(string(row.Name))
+		if name == "" {
+			return
+		}
+		skillsByID[row.Key] = &domain.SDESkill{
+			TypeID:      row.Key,
+			Name:        name,
+			GroupName:   gName,
+			Description: strings.TrimSpace(string(row.Description)),
+			Rank:        1,
+			Attributes:  make(map[int32]float64, 12),
+		}
+	}); err != nil {
+		return nil, err
+	}
+
+	// 3. Skill Dogma attributes & effect IDs from typeDogma.jsonl
+	skillEffects := make(map[int32][]int32, len(skillsByID))
+	neededEffects := make(map[int32]struct{}, 1000)
+	_ = readLines("typedogma.jsonl", func(line []byte) {
+		var row ccpTypeDogmaRow
+		if json.Unmarshal(line, &row) != nil || row.Key <= 0 {
+			return
+		}
+		sk, ok := skillsByID[row.Key]
+		if !ok {
+			return
+		}
+		for _, a := range row.DogmaAttributes {
+			sk.Attributes[a.AttributeID] = a.Value
+		}
+		if r := int(sk.Attributes[275]); r > 0 {
+			sk.Rank = r
+		}
+		if pa := int32(sk.Attributes[180]); pa > 0 {
+			sk.PrimaryAttr = pa
+		}
+		if sa := int32(sk.Attributes[181]); sa > 0 {
+			sk.SecondaryAttr = sa
+		}
+		for _, e := range row.DogmaEffects {
+			if e.EffectID > 0 {
+				skillEffects[row.Key] = append(skillEffects[row.Key], e.EffectID)
+				neededEffects[e.EffectID] = struct{}{}
+			}
+		}
+	})
+
+	// 4. Dogma Effect modifierInfo from dogmaEffects.jsonl
+	effectsByID := make(map[int32]ccpDogmaEffectRow, len(neededEffects))
+	_ = readLines("dogmaeffects.jsonl", func(line []byte) {
+		var row ccpDogmaEffectRow
+		if json.Unmarshal(line, &row) != nil || row.Key <= 0 {
+			return
+		}
+		if _, ok := neededEffects[row.Key]; ok && len(row.ModifierInfo) > 0 {
+			effectsByID[row.Key] = row
+		}
+	})
+
+	out := make([]domain.SDESkill, 0, len(skillsByID))
+	for tid, sk := range skillsByID {
+		for _, eid := range skillEffects[tid] {
+			ef, ok := effectsByID[eid]
+			if !ok {
+				continue
+			}
+			for _, mi := range ef.ModifierInfo {
+				if mi.ModifiedAttributeID <= 0 || mi.ModifyingAttributeID <= 0 {
+					continue
+				}
+				bonusVal := sk.Attributes[mi.ModifyingAttributeID]
+				sk.Modifiers = append(sk.Modifiers, domain.SkillDogmaModifier{
+					Func:            mi.Func,
+					Domain:          mi.Domain,
+					ModifiedAttrID:  mi.ModifiedAttributeID,
+					ModifyingAttrID: mi.ModifyingAttributeID,
+					BonusPerLevel:   bonusVal,
+					Operator:        parseDogmaOperator(mi.Operator),
+					SkillTypeID:     mi.SkillTypeID,
+					GroupID:         mi.GroupID,
+					EffectName:      ef.EffectName,
+				})
+			}
+		}
+		out = append(out, *sk)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].GroupName != out[j].GroupName {
+			return out[i].GroupName < out[j].GroupName
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
 }

@@ -237,6 +237,12 @@ templ Layout(title string, activeNav string, mode service.ModeInfo) {
 											</svg>
 											<span>Manufacture &amp; Profit</span>
 										</a>
+										<a href="/reprocess" class={ NavLinkUpperClass(activeNav, "reprocess") }>
+											<svg class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+												<path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+											</svg>
+											<span>Reprocessing &amp; Profit</span>
+										</a>
 										<a href="/invention" class={ NavLinkUpperClass(activeNav, "invention") }>
 											<svg class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 												<path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"></path>
@@ -343,10 +349,6 @@ templ Layout(title string, activeNav string, mode service.ModeInfo) {
 							<span class="truncate">EVE SSO: { mode.CharacterName }</span>
 						</div>
 					} else {
-						<div title={ mode.StatusHint } class="flex items-center gap-2 rounded-lg border border-violet-400/35 bg-violet-500/20 backdrop-blur-xs px-3 py-2 text-[11px] font-mono font-medium text-violet-100">
-							<span class="h-2 w-2 shrink-0 rounded-full bg-violet-300"></span>
-							<span class="truncate">Public ESI Active</span>
-						</div>
 						if mode.SSOEnabled && mode.IsAdmin() {
 							<a
 								href="/auth/login"
@@ -360,23 +362,6 @@ templ Layout(title string, activeNav string, mode service.ModeInfo) {
 
 					<!-- Live Background Jita Price Freshness Indicator -->
 					if mode.IsAdmin() {
-						<a
-							href="/settings"
-							title="Background Trade Hub Price Updater (Scope: Catalog + 68 PI P1–P4 + SDE Blueprints). Click to configure Primary Hub or interval."
-							class="flex items-center gap-2 rounded-lg border border-slate-500/30 bg-slate-900/45 backdrop-blur-xs px-3 py-1.5 text-[10.5px] font-mono text-slate-200 hover:border-amber-400/40 transition"
-						>
-							if mode.PriceSync.IsRunning {
-								<span class="h-2 w-2 shrink-0 rounded-full bg-amber-400 animate-pulse"></span>
-							} else if mode.PriceSync.LastSyncedAt != nil {
-								<span class="h-2 w-2 shrink-0 rounded-full bg-emerald-400"></span>
-							} else if mode.PriceSync.Enabled {
-								<span class="h-2 w-2 shrink-0 rounded-full bg-sky-400"></span>
-							} else {
-								<span class="h-2 w-2 shrink-0 rounded-full bg-slate-400"></span>
-							}
-							<span class="truncate">{ mode.PriceSync.FreshnessLabel() }</span>
-						</a>
-
 						<button
 							type="button"
 							hx-post="/esi/sync-prices"
@@ -400,7 +385,6 @@ templ Layout(title string, activeNav string, mode service.ModeInfo) {
 							} else {
 								<span class="h-2 w-2 shrink-0 rounded-full bg-sky-400"></span>
 							}
-							<span class="truncate">{ mode.PriceSync.FreshnessLabel() }</span>
 						</div>
 					}
 				</div>
@@ -577,6 +561,19 @@ templ Layout(title string, activeNav string, mode service.ModeInfo) {
 
 				<!-- Main Content -->
 				<main class="relative mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+					if mode.ESIDowntime {
+						<div class="mb-5 flex items-start gap-3 rounded-xl border border-amber-400/55 bg-amber-500/15 px-4 py-3 text-xs text-amber-100 shadow-[0_0_18px_rgba(245,158,11,0.18)]">
+							<span class="mt-0.5 flex h-2.5 w-2.5 shrink-0 rounded-full bg-amber-400 animate-pulse"></span>
+							<div class="space-y-0.5">
+								<div class="font-bold text-amber-200">
+									{ i18n.L(ctx, "EVE Online Server Downtime (Tranquility Maintenance)", "Server EVE Online Sedang Downtime (Maintenance Tranquility)") }
+								</div>
+								<div class="text-amber-100/90">
+									{ i18n.L(ctx, "CCP EVE Online servers are currently undergoing Daily Downtime or opening regional markets (daily at 11:00 UTC / 18:00 WIB). Cached data is shown where available — live ESI prices will resume automatically in a few minutes.", "Server CCP EVE Online sedang Daily Downtime atau membuka market region (rutin setiap hari 18:00 WIB / 11:00 UTC). Data cache ditampilkan bila tersedia — data ESI live akan normal kembali dalam beberapa menit.") }
+								</div>
+							</div>
+						</div>
+					}
 					{ children... }
 				</main>
 

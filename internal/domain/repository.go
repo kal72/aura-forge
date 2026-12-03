@@ -166,6 +166,22 @@ type SDETypeNameResolver interface {
 	GetTypeNamesByIDs(ctx context.Context, typeIDs []int32) (map[int32]string, error)
 }
 
+// SDEReprocessMaterial represents one base output material produced when reprocessing a portion of an item.
+type SDEReprocessMaterial struct {
+	TypeID         int32 `json:"type_id"`
+	MaterialTypeID int32 `json:"material_type_id"`
+	Quantity       int   `json:"quantity"`
+}
+
+// SDEReprocessRepository is an optional extension on SDERepository for CCP SDE typeMaterials reprocessing data.
+type SDEReprocessRepository interface {
+	UpsertReprocessMaterials(ctx context.Context, materials map[int32][]SDEReprocessMaterial) error
+	GetReprocessMaterials(ctx context.Context, typeIDs []int32) (map[int32][]SDEReprocessMaterial, error)
+	CountReprocessMaterials(ctx context.Context) (int, error)
+	SearchReprocessableTypes(ctx context.Context, query, category string, limit int) ([]SDEType, error)
+	GetTypeMetaByIDs(ctx context.Context, typeIDs []int32) (map[int32]SDEType, error)
+}
+
 // SDETypeTraitsRepository is an optional extension on SDERepository for reading parsed EVE ship/module Hull Bonuses (Traits).
 type SDETypeTraitsRepository interface {
 	GetTypeTraits(ctx context.Context, typeID int32) (*ItemTraits, error)

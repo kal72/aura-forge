@@ -81,6 +81,8 @@
 		const presets = (bootData && bootData.presets) || [];
 		const factions = (bootData && bootData.factions) || [];
 		const duelOpponents = (bootData && bootData.duel_opponents) || [];
+		const waveScenarios = (bootData && bootData.wave_scenarios) || [];
+		const initialPVESites = (bootData && bootData.pve_sites) || [];
 		const initialSaved = (bootData && bootData.saved_fittings) || [];
 		const defaultFit = presets.length > 0 ? JSON.parse(JSON.stringify(presets[0].fit)) : {
 			name: 'Omen — Imperial Pulse Cruiser',
@@ -107,6 +109,7 @@
 			leftTab: 'modules',
 			// Active slot filter for module browser
 			activeSlotFilter: 'high',
+			ammoTypeFilter: 'all',
 			selectedSlot: null, // { kind, index }
 			moduleQuery: '',
 			moduleResults: [],
@@ -122,15 +125,78 @@
 			duelOpponents: duelOpponents,
 			savedFittings: initialSaved,
 
-			// Phase 3: 1v1 Duel Timeline state
+			// Phase 3: 1v1 & Fit-vs-Fit Duel Timeline + Auto Tactical Advisor state
+			duelOpponentMode: 'preset', // 'preset' | 'saved' | 'eft'
 			duelOpponentKey: 'l3_boss',
+			duelOpponentSavedID: '',
+			duelOpponentFit: null,
+			duelOpponentEFT: '',
+			duelError: '',
 			duelRangeKM: 18,
 			duelEnemyWeb: false,
 			duelEnemyScram: false,
 			duelEnemyNeut: false,
 			duelResult: null,
 			duelRunning: false,
+			duelStale: false,
 			duelScrubIdx: 0,
+
+			// Combat Arena Fase 2: Multi-Wave Curated Sites, Custom Builder (Save to DB) & High-Sec CONCORD Gank
+			waveTab: 'wave', // 'wave' | 'gank'
+			waveMode: 'curated', // 'curated' | 'custom_npc'
+			waveScenarios: waveScenarios,
+			pveSites: initialPVESites,
+			activeSiteKey: 'sansha_refuge',
+			activeCustomSiteWaves: null,
+			waveScenarioKey: 'hs_anomaly',
+			wavePriority: 'ewar_first',
+			waveRangeKM: 18,
+			waveResult: null,
+			waveRunning: false,
+			waveStale: false,
+			npcFactionFilter: 'all',
+			npcSearchQuery: '',
+			npcResults: [],
+			loadingNPCs: false,
+			customWaves: [{ wave_number: 1, label: 'Wave 1', npcs: [] }],
+			activeBuilderWaveIdx: 0,
+			customSiteName: '',
+			savingPVESite: false,
+			gankSec: 0.6,
+			gankType: 'catalyst',
+			gankCount: 3,
+			gankResult: null,
+			gankRunning: false,
+			gankStale: false,
+
+			// Combat Arena Fase 3: Real-Time 60 fps Live Flight & Combat Sandbox state
+			liveModalOpen: false,
+			liveMode: '1v1', // '1v1' | 'wave'
+			liveOpponentSelect: 'preset:l3_boss',
+			liveCustomEnemy: null,
+			liveLoadingEnemy: false,
+			liveBannerText: '',
+			liveBannerLife: 0,
+			liveRunning: false,
+			liveFinished: false,
+			liveOutcome: '', // 'VICTORY' | 'DEFEAT' | ''
+			liveSpeedMult: 1, // 1x | 2x
+			liveCommand: 'orbit_12', // approach | orbit_5 | orbit_12 | orbit_22 | keep_range | burn_away
+			livePropOn: true,
+			liveRepOn: true,
+			liveWebOn: true,
+			liveOverheat: false,
+			liveHeatPct: 0,
+			liveBurnedOut: false,
+			liveAnimId: null,
+			liveLastTs: 0,
+			liveAccumSec: 0,
+			liveElapsedSec: 0,
+			liveState: null,
+			liveBeams: [],
+			liveFloaters: [],
+			liveTrailPilot: [],
+			liveTrailEnemy: [],
 
 			// Phase 4: Embedded Background AI Tactical Audit state
 			aiAudit: null,
@@ -219,10 +285,15 @@
 					if (val === 'radar') {
 						this.$nextTick(() => {
 							this.startRadarLoop();
-							if (!this.duelResult) this.runDuelSim();
+							if (!this.liveState) this.resetLiveArena();
+							else this.drawLiveArenaCanvas();
+							if (!this.duelResult || this.duelStale) this.runDuelSim();
+							if (!this.waveResult || this.waveStale) this.runWaveSim();
+							if (!this.gankResult || this.gankStale) this.runGankSim();
 						});
 					} else {
 						this.stopRadarLoop();
+						this.pauseLiveArena();
 					}
 				});
 			},
@@ -283,6 +354,17 @@
 						this.fit.faction_theme = data.fit.faction_theme;
 						this.fit.modules = data.fit.modules || [];
 						this.fit.drones = data.fit.drones || [];
+						this.fit.cargo = data.fit.cargo || [];
+					}
+					// Keep 1v1 Duel, PvE Wave, and CONCORD Gank synchronized whenever fit/skills/weather/implants change
+					if (this.activeMode === 'radar') {
+						this.runDuelSim();
+						this.runWaveSim();
+						this.runGankSim();
+					} else {
+						this.duelStale = true;
+						this.waveStale = true;
+						this.gankStale = true;
 					}
 				} catch (err) {
 					this.simError = 'Network error running fitting simulation';
@@ -309,6 +391,9 @@
 				this.loadingModules = true;
 				try {
 					const params = new URLSearchParams({ slot: this.activeSlotFilter, q: this.moduleQuery });
+					if (this.activeSlotFilter === 'charge' && this.ammoTypeFilter && this.ammoTypeFilter !== 'all') {
+						params.set('ammo_type', this.ammoTypeFilter);
+					}
 					const res = await fetch('/tactical/api/modules?' + params.toString());
 					const data = await res.json();
 					this.moduleResults = data.modules || [];
@@ -417,23 +502,53 @@
 
 			inferItemRack(item) {
 				if (!item) return this.activeSlotFilter || 'high';
-				const low = ((item.name || '') + ' ' + (item.group_name || '')).toLowerCase();
-				if (this.activeSlotFilter === 'charge' || low.includes('crystal') || low.includes('missile') && !low.includes('launcher') || low.includes('charge') && !low.includes('recharger') || low.includes('ammo') || low.includes('scorch') || low.includes('conflagration') || low.includes('multifrequency') || low.includes('antimatter') || low.includes('void ') || low.includes('null ') || low.includes('phased plasma') || low.includes('emp ') || low.includes('fusion ') || low.includes('barrage')) {
+				const nameLow = (item.name || '').toLowerCase();
+				const grpLow = (item.group_name || '').toLowerCase();
+				const catLow = (item.category || '').toLowerCase();
+				const low = nameLow + ' ' + grpLow;
+
+				// 1. Charges / Ammo / Cap Booster Charges / Scripts / Nanite Paste / Probes
+				const isCapBoosterCharge = grpLow.includes('capacitor booster charge') || (nameLow.includes('cap booster') && /\b(25|50|75|100|150|200|400|800|3200)\b/.test(nameLow));
+				if (
+					catLow === 'ammunition' || catLow === 'charge' ||
+					isCapBoosterCharge ||
+					nameLow.includes('nanite repair paste') ||
+					grpLow.includes('script') || nameLow.endsWith(' script') ||
+					(nameLow.includes('scanner probe') && !nameLow.includes('launcher')) ||
+					(this.activeSlotFilter === 'charge' && catLow !== 'modules' && catLow !== 'module') ||
+					low.includes('crystal') ||
+					(low.includes('missile') && !low.includes('launcher')) ||
+					(low.includes('rocket') && !low.includes('launcher')) ||
+					(low.includes('torpedo') && !low.includes('launcher')) ||
+					(low.includes('charge') && !low.includes('recharger') && !low.includes('capacitor booster')) ||
+					low.includes('ammo') || low.includes('scorch') || low.includes('conflagration') ||
+					low.includes('multifrequency') || low.includes('antimatter') || low.includes('void ') ||
+					low.includes('null ') || low.includes('phased plasma') || low.includes('emp ') ||
+					low.includes('fusion ') || low.includes('barrage')
+				) {
 					return 'charge';
 				}
-				if (this.activeSlotFilter === 'drone' || low.includes('drone') && !low.includes('damage') && !low.includes('link') && !low.includes('navigation') && !low.includes('tracking')) {
+				if (catLow === 'drones' || catLow === 'drone' || this.activeSlotFilter === 'drone' || (low.includes('drone') && !low.includes('damage') && !low.includes('link') && !low.includes('navigation') && !low.includes('tracking'))) {
 					return 'drone';
 				}
-				if (low.includes('rig') || low.includes('field extender') || low.includes('nano pump') || low.includes('capacitor control circuit') || low.includes('trimark')) {
+				if (grpLow.includes('rig') || low.includes('field extender') || low.includes('nano pump') || low.includes('capacitor control circuit') || low.includes('trimark')) {
 					return 'rig';
 				}
 				if (low.includes('launcher') || low.includes('laser') || low.includes('blaster') || low.includes('railgun') || low.includes('autocannon') || low.includes('artillery') || low.includes('turret') || low.includes('cloak') || low.includes('neutralizer') || low.includes('nosferatu') || low.includes('salvager') || low.includes('tractor') || low.includes('mining') || low.includes('probe')) {
 					return 'high';
 				}
-				if (low.includes('shield') && !low.includes('rig') && !low.includes('field extender') || low.includes('afterburner') || low.includes('microwarpdrive') || low.includes('cap recharger') || low.includes('cap battery') || low.includes('webifier') || low.includes('scrambler') || low.includes('disruptor') || low.includes('tracking computer') || low.includes('sensor booster') || low.includes('target painter') || low.includes('ecm')) {
+				if (
+					(low.includes('shield') && !grpLow.includes('rig') && !low.includes('field extender')) ||
+					low.includes('capacitor booster') || low.includes('cap booster') ||
+					low.includes('afterburner') || low.includes('microwarpdrive') ||
+					low.includes('cap recharger') || low.includes('cap battery') ||
+					low.includes('webifier') || low.includes('scrambler') || low.includes('disruptor') ||
+					low.includes('tracking computer') || low.includes('omnidirectional tracking') ||
+					low.includes('sensor booster') || low.includes('target painter') || low.includes('ecm')
+				) {
 					return 'mid';
 				}
-				if (low.includes('armor') && !low.includes('rig') && !low.includes('nano pump') || low.includes('damage control') || low.includes('heat sink') || low.includes('ballistic control') || low.includes('gyrostabilizer') || low.includes('magnetic field') || low.includes('drone damage') || low.includes('inertial') || low.includes('nanofiber') || low.includes('overdrive') || low.includes('expanded cargo') || low.includes('co-processor') || low.includes('reactor control') || low.includes('capacitor flux') || low.includes('capacitor power') || low.includes('membrane') || low.includes('plate')) {
+				if ((low.includes('armor') && !grpLow.includes('rig') && !low.includes('nano pump')) || low.includes('damage control') || low.includes('heat sink') || low.includes('ballistic control') || low.includes('gyrostabilizer') || low.includes('magnetic field') || low.includes('drone damage') || low.includes('inertial') || low.includes('nanofiber') || low.includes('overdrive') || low.includes('expanded cargo') || low.includes('co-processor') || low.includes('reactor control') || low.includes('capacitor flux') || low.includes('capacitor power') || low.includes('membrane') || low.includes('plate')) {
 					return 'low';
 				}
 				return this.activeSlotFilter || 'high';
@@ -441,6 +556,11 @@
 
 			weaponFamily(name) {
 				const low = (name || '').toLowerCase();
+				if (low.includes('probe launcher')) return 'probe';
+				if (low.includes('capacitor booster') || low.includes('ancillary shield booster')) return 'cap_booster';
+				if (low.includes('ancillary armor repairer')) return 'ancillary_armor';
+				if (low.includes('tracking computer') || low.includes('omnidirectional tracking')) return 'script_tracking';
+				if (low.includes('sensor booster')) return 'script_sensor';
 				if (low.includes('laser') || low.includes('pulse') || low.includes('beam')) return 'laser';
 				if (low.includes('launcher')) return 'missile';
 				if (low.includes('blaster') || low.includes('railgun')) return 'hybrid';
@@ -449,19 +569,60 @@
 			},
 
 			chargeFamily(charge) {
-				const low = ((charge && charge.name) || '' + ' ' + ((charge && charge.group_name) || '')).toLowerCase();
+				const nameLow = ((charge && charge.name) || '').toLowerCase();
+				const grpLow = ((charge && charge.group_name) || '').toLowerCase();
+				const low = nameLow + ' ' + grpLow;
+				if (grpLow.includes('capacitor booster charge') || (nameLow.includes('cap booster') && /\d/.test(nameLow))) return 'cap_booster';
+				if (nameLow.includes('nanite repair paste')) return 'ancillary_armor';
+				if (nameLow.includes('tracking speed script') || nameLow.includes('optimal range script')) return 'script_tracking';
+				if (nameLow.includes('scan resolution script') || nameLow.includes('targeting range script') || nameLow.includes('eccm script')) return 'script_sensor';
+				if (nameLow.includes('scanner probe')) return 'probe';
 				if (low.includes('crystal') || low.includes('multifrequency') || low.includes('scorch') || low.includes('conflagration') || low.includes('radio') || low.includes('microwave') || low.includes('ultraviolet') || low.includes('x-ray') || low.includes('gamma') || low.includes('standard')) return 'laser';
 				if (low.includes('missile') || low.includes('rocket') || low.includes('torpedo')) return 'missile';
-				if (low.includes('hybrid') || low.includes('antimatter') || low.includes('void') || low.includes('null') || low.includes('iron') || low.includes('thorium') || low.includes('uranium') || low.includes('plutonium') || low.includes('spike') || low.includes('javelin')) return 'hybrid';
-				if (low.includes('projectile') || low.includes('emp') || low.includes('phased plasma') || low.includes('fusion') || low.includes('barrage') || low.includes('hail') || low.includes('tremor') || low.includes('quake') || low.includes('titanium') || low.includes('depleted uranium')) return 'projectile';
+				if (low.includes('hybrid') || low.includes('blaster') || low.includes('railgun') || low.includes('antimatter') || low.includes('void') || low.includes('null') || low.includes('iron') || low.includes('thorium') || low.includes('uranium') || low.includes('plutonium') || low.includes('spike') || low.includes('javelin')) return 'hybrid';
+				if (low.includes('projectile') || low.includes('autocannon') || low.includes('artillery') || low.includes('emp') || low.includes('phased plasma') || low.includes('fusion') || low.includes('barrage') || low.includes('hail') || low.includes('tremor') || low.includes('quake') || low.includes('titanium') || low.includes('depleted uranium')) return 'projectile';
+				return '';
+			},
+
+			turretSizeFromText(text) {
+				const low = ' ' + (text || '').toLowerCase() + ' ';
+				if (/\bxl\b/.test(low) || low.includes('capital ')) return 'xl';
+				if (/\bs\b/.test(low) || low.includes(' small ') || low.includes(' light ') || /\b(75mm|125mm|150mm|200mm autocannon|250mm light|280mm|gatling|dual light)\b/.test(low)) return 's';
+				if (/\bm\b/.test(low) || low.includes(' medium ') || /\b(220mm|425mm autocannon|650mm|720mm|heavy pulse|heavy beam|heavy electron|heavy ion|heavy neutron|200mm railgun|250mm railgun|dual 150mm|dual 180mm)\b/.test(low)) return 'm';
+				if (/\bl\b/.test(low) || low.includes(' large ') || /\b(350mm|425mm railgun|800mm|1200mm|1400mm|mega |tachyon |ion blaster cannon|neutron blaster cannon|electron blaster cannon)\b/.test(low)) return 'l';
+				return '';
+			},
+
+			missileSubtypeFromText(text) {
+				const low = (text || '').toLowerCase();
+				if (low.includes('heavy assault')) return 'ham';
+				if (low.includes('rapid light') || low.includes('light missile')) return 'light';
+				if (low.includes('rocket')) return 'rocket';
+				if (low.includes('rapid heavy') || low.includes('heavy missile')) return 'heavy';
+				if (low.includes('cruise')) return 'cruise';
+				if (low.includes('torpedo')) return 'torpedo';
 				return '';
 			},
 
 			isChargeCompatibleWithModule(charge, mod) {
-				if (!charge || !mod || mod.slot_kind !== 'high') return false;
+				if (!charge || !mod) return false;
 				const wf = this.weaponFamily(mod.name);
 				const cf = this.chargeFamily(charge);
-				return wf !== '' && wf === cf;
+				if (wf === '' || wf !== cf) return false;
+
+				// Enforce turret size matching (S/M/L/XL) when both sides specify size
+				if (wf === 'laser' || wf === 'hybrid' || wf === 'projectile') {
+					const ms = this.turretSizeFromText(mod.name);
+					const cs = this.turretSizeFromText(charge.name);
+					if (ms && cs && ms !== cs) return false;
+				}
+				// Enforce missile class matching (Rocket / Light / Heavy / HAM / Cruise / Torpedo)
+				if (wf === 'missile') {
+					const mm = this.missileSubtypeFromText(mod.name);
+					const cm = this.missileSubtypeFromText(charge.name);
+					if (mm && cm && mm !== cm) return false;
+				}
+				return true;
 			},
 
 			canDropItemOnSlot(item, slot) {
@@ -750,11 +911,11 @@
 				if (!item || !item.type_id) return;
 				const inferredRack = this.inferItemRack(item);
 
-				// Ammo / Charge loading from the Ammo tab
+				// Ammo / Charge loading from the Ammo tab (supports High weapons, Mid Cap/Ancillary Boosters/EWAR scripts, Low Ancillary Armor Repairer)
 				if (inferredRack === 'charge' || targetKind === 'charge') {
 					let loaded = 0;
-					if (typeof targetIndex === 'number' && targetKind === 'high') {
-						const targetMod = this.getModuleAt('high', targetIndex);
+					if (typeof targetIndex === 'number' && targetKind && targetKind !== 'charge') {
+						const targetMod = this.getModuleAt(targetKind, targetIndex);
 						if (!targetMod || !this.isChargeCompatibleWithModule(item, targetMod)) {
 							this.notify(item.name + ' is not compatible with ' + (targetMod ? targetMod.name : 'that slot'));
 							return;
@@ -772,11 +933,11 @@
 						}
 					}
 					if (loaded === 0) {
-						this.notify('No compatible fitted weapons found for ' + item.name);
+						this.notify('No compatible fitted module found for ' + item.name);
 						return;
 					}
 					this.runSimulate();
-					this.notify('Loaded ' + item.name + ' into ' + loaded + ' compatible weapon' + (loaded > 1 ? 's' : ''));
+					this.notify('Loaded ' + item.name + ' into ' + loaded + ' compatible module' + (loaded > 1 ? 's' : ''));
 					return;
 				}
 
@@ -878,12 +1039,138 @@
 				this.runSimulate();
 			},
 
+			attachIconDragGhost(e, slotKind, typeID) {
+				if (!e || !e.dataTransfer || typeof e.dataTransfer.setDragImage !== 'function') return;
+
+				const palettes = {
+					high:   { border: '#fb7185', glow: 'rgba(244, 63, 94, 0.48)',  ring: 'rgba(251, 113, 133, 0.8)' },
+					mid:    { border: '#38bdf8', glow: 'rgba(56, 189, 248, 0.48)', ring: 'rgba(56, 189, 248, 0.8)' },
+					low:    { border: '#fbbf24', glow: 'rgba(251, 191, 36, 0.48)', ring: 'rgba(251, 191, 36, 0.8)' },
+					rig:    { border: '#a78bfa', glow: 'rgba(167, 139, 250, 0.48)', ring: 'rgba(167, 139, 250, 0.8)' },
+					drone:  { border: '#34d399', glow: 'rgba(52, 211, 153, 0.48)', ring: 'rgba(52, 211, 153, 0.8)' },
+					charge: { border: '#f59e0b', glow: 'rgba(245, 158, 11, 0.48)', ring: 'rgba(251, 191, 36, 0.85)' }
+				};
+				const pal = palettes[(slotKind || '').toLowerCase()] || palettes.low;
+
+				const srcImg = e.currentTarget && typeof e.currentTarget.querySelector === 'function'
+					? e.currentTarget.querySelector('img')
+					: null;
+
+				const size = 64;
+				const cx = size / 2;
+				const cy = size / 2;
+				const canvas = document.createElement('canvas');
+				canvas.width = size;
+				canvas.height = size;
+				canvas.style.cssText = 'position:fixed;left:0;top:0;width:64px;height:64px;pointer-events:none;z-index:-1;';
+
+				const ctx = canvas.getContext('2d');
+				if (!ctx) return;
+
+				const roundRectPath = (x, y, w, h, r) => {
+					ctx.beginPath();
+					ctx.moveTo(x + r, y);
+					ctx.lineTo(x + w - r, y);
+					ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+					ctx.lineTo(x + w, y + h - r);
+					ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+					ctx.lineTo(x + r, y + h);
+					ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+					ctx.lineTo(x, y + r);
+					ctx.quadraticCurveTo(x, y, x + r, y);
+					ctx.closePath();
+				};
+
+				// 1. Soft radial orbital aura glow
+				const aura = ctx.createRadialGradient(cx, cy, 12, cx, cy, 31);
+				aura.addColorStop(0, pal.glow);
+				aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+				ctx.fillStyle = aura;
+				ctx.fillRect(0, 0, size, size);
+
+				// 2. Dashed orbital targeting ring
+				ctx.save();
+				ctx.strokeStyle = pal.ring;
+				ctx.lineWidth = 1.25;
+				ctx.setLineDash([6, 4]);
+				ctx.beginPath();
+				ctx.arc(cx, cy, 27.5, 0, Math.PI * 2);
+				ctx.stroke();
+				ctx.restore();
+
+				// 3. Cardinal tactical reticle ticks (N/S/E/W)
+				ctx.save();
+				ctx.strokeStyle = pal.border;
+				ctx.lineWidth = 1.6;
+				ctx.lineCap = 'round';
+				ctx.beginPath();
+				ctx.moveTo(cx, 1.5); ctx.lineTo(cx, 6);
+				ctx.moveTo(cx, size - 6); ctx.lineTo(cx, size - 1.5);
+				ctx.moveTo(1.5, cy); ctx.lineTo(6, cy);
+				ctx.moveTo(size - 6, cy); ctx.lineTo(size - 1.5, cy);
+				ctx.stroke();
+				ctx.restore();
+
+				// 4. Deep orbital glass squircle container
+				const boxX = 10, boxY = 10, boxS = 44, boxR = 11;
+				const bgGrad = ctx.createRadialGradient(22, 18, 2, cx, cy, 30);
+				bgGrad.addColorStop(0, 'rgba(30, 41, 59, 0.96)');
+				bgGrad.addColorStop(1, 'rgba(9, 13, 28, 0.98)');
+				roundRectPath(boxX, boxY, boxS, boxS, boxR);
+				ctx.fillStyle = bgGrad;
+				ctx.fill();
+
+				// 5. Synchronous blit of the already-decoded module icon
+				ctx.save();
+				roundRectPath(boxX + 2, boxY + 2, boxS - 4, boxS - 4, boxR - 2);
+				ctx.clip();
+				if (srcImg && srcImg.complete && srcImg.naturalWidth > 0) {
+					ctx.drawImage(srcImg, 13, 13, 38, 38);
+				} else {
+					// Geometric fallback if icon is still loading
+					ctx.strokeStyle = pal.border;
+					ctx.lineWidth = 1.5;
+					ctx.beginPath();
+					ctx.moveTo(cx, 20);
+					ctx.lineTo(44, cy);
+					ctx.lineTo(cx, 44);
+					ctx.lineTo(20, cy);
+					ctx.closePath();
+					ctx.stroke();
+				}
+				ctx.restore();
+
+				// 6. Top inner glass highlight + crisp slot-colored border
+				ctx.save();
+				roundRectPath(boxX + 0.75, boxY + 0.75, boxS - 1.5, boxS - 1.5, boxR - 0.5);
+				ctx.strokeStyle = pal.border;
+				ctx.lineWidth = 1.5;
+				ctx.stroke();
+				ctx.beginPath();
+				ctx.moveTo(boxX + boxR, boxY + 1.5);
+				ctx.lineTo(boxX + boxS - boxR, boxY + 1.5);
+				ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+				ctx.lineWidth = 1;
+				ctx.stroke();
+				ctx.restore();
+
+				document.body.appendChild(canvas);
+				e.dataTransfer.setDragImage(canvas, cx, cy);
+
+				requestAnimationFrame(() => {
+					setTimeout(() => {
+						if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+					}, 0);
+				});
+			},
+
 			onDragStartModule(item, e) {
 				this.draggingModule = item;
 				this.draggingFromSlot = null;
 				if (e && e.dataTransfer) {
 					e.dataTransfer.effectAllowed = 'copy';
 					e.dataTransfer.setData('text/plain', String(item.type_id));
+					this.attachIconDragGhost(e, item.slot_kind || this.activeSlotFilter, item.type_id);
 				}
 			},
 
@@ -894,6 +1181,7 @@
 				if (e && e.dataTransfer) {
 					e.dataTransfer.effectAllowed = 'move';
 					e.dataTransfer.setData('text/plain', slot.key);
+					this.attachIconDragGhost(e, slot.kind, slot.module.type_id);
 				}
 			},
 
@@ -1021,30 +1309,90 @@
 
 			// =================================================================
 			// Interactive 2D Tactical Range & Orbit Radar Sandbox (HTML5 Canvas)
+			// Synchronized 1:1 with backend CCP EVE Online Combat Arena formulas
 			// =================================================================
+			ccpTurretHitChance(distKM, optKM, fallKM, trackingScore, angularRadS, targetSigM) {
+				const tr = trackingScore > 0 ? trackingScore : 35.0;
+				const sig = Math.max(targetSigM || 125, 15.0);
+				const trackTerm = (angularRadS * 40000.0) / (tr * sig);
+				const rangeTerm = distKM > optKM ? (distKM - optKM) / Math.max(fallKM, 0.5) : 0.0;
+				return Math.pow(0.5, trackTerm * trackTerm + rangeTerm * rangeTerm);
+			},
+
+			ccpTurretAvgDamageMult(p) {
+				if (p <= 0) return 0;
+				const clamped = Math.min(1.0, p);
+				if (clamped <= 0.01) return 3.0 * clamped;
+				return 0.03 + (clamped - 0.01) * ((clamped + 0.99) / 2.0);
+			},
+
+			ccpMissileApplication(targetSigM, targetSpeedMS, expRadiusM, expVelMS, drf) {
+				const eRad = expRadiusM > 0 ? expRadiusM : 140.0;
+				const eVel = expVelMS > 0 ? expVelMS : 100.0;
+				const factor = drf > 0 ? drf : 0.682;
+				const sigRatio = Math.max(targetSigM || 125, 15.0) / eRad;
+				let app = Math.min(1.0, sigRatio);
+				if (targetSpeedMS > 1.0) {
+					const velTerm = Math.pow(sigRatio * (eVel / targetSpeedMS), factor);
+					if (velTerm < app) app = velTerm;
+				}
+				return Math.max(0, Math.min(1.0, app));
+			},
+
 			radarAppliedDPS() {
-				if (!this.sim || !this.sim.offense) return { dps: 0, hitPct: 0, ttk: '—' };
+				if (!this.sim || !this.sim.offense) return { dps: 0, hitPct: 0, ttk: '—', outOfLock: false };
 				const off = this.sim.offense;
 				const d = this.radarTargetDistKM;
-				const opt = Math.max(off.optimal_range_km || 12, 1);
-				const fall = Math.max(off.falloff_range_km || 8, 1);
-
-				let rangeFactor = 1.0;
-				if (d > opt) {
-					const r = (d - opt) / fall;
-					rangeFactor = Math.pow(0.5, r * r);
+				const maxLock = (this.sim.targeting && this.sim.targeting.max_targeting_range_km) || 0;
+				if (maxLock > 0 && d > maxLock) {
+					return { dps: 0, hitPct: 0, ttk: 'LOCK!', outOfLock: true };
 				}
-				// Transversal tracking penalty approximation
-				const angular = this.radarTargetSpeedMS / Math.max(d * 1000, 1000);
-				const trackingPenalty = Math.max(0.18, 1.0 - Math.min(0.75, angular * 3.2 * (125 / Math.max(this.radarTargetSigM, 25))));
-				const turretApp = (off.turret_dps || 0) * rangeFactor * trackingPenalty;
-				const missileApp = d <= Math.max(opt, 32) ? (off.missile_dps || 0) * Math.min(1.0, this.radarTargetSigM / 90) : 0;
-				const droneApp = d <= 55 ? (off.drone_dps || 0) : 0;
+				const sig = Math.max(this.radarTargetSigM || 125, 15);
+				let effSpeed = Math.max(this.radarTargetSpeedMS || 0, 0);
+
+				// Apply pilot's own fitted Stasis Webifier when target is inside web optimal range
+				if (off.has_pilot_web && off.pilot_web_factor > 0) {
+					const webRange = off.pilot_web_range_km > 0 ? off.pilot_web_range_km : 10;
+					if (d <= webRange) {
+						effSpeed *= (1.0 - off.pilot_web_factor);
+					}
+				}
+
+				// 1. Turrets (official CCP hit-chance + wrecking shot average multiplier)
+				let turretApp = 0;
+				if ((off.turret_dps || 0) > 0) {
+					const opt = Math.max(off.optimal_range_km || 1, 1);
+					const fall = Math.max(off.falloff_range_km || 0.5, 0.5);
+					const angular = effSpeed / Math.max(d * 1000, 1000);
+					const hitP = this.ccpTurretHitChance(d, opt, fall, off.turret_tracking, angular, sig);
+					turretApp = off.turret_dps * this.ccpTurretAvgDamageMult(hitP);
+				}
+
+				// 2. Missiles (actual flight range + CCP explosion radius/velocity/DRF)
+				let missileApp = 0;
+				if ((off.missile_dps || 0) > 0) {
+					const mRange = off.missile_range_km > 0 ? off.missile_range_km : Math.max(off.optimal_range_km || 28, 28);
+					if (d <= mRange) {
+						missileApp = off.missile_dps * this.ccpMissileApplication(sig, effSpeed, off.missile_exp_radius_m, off.missile_exp_vel_ms, off.missile_drf);
+					}
+				}
+
+				// 3. Drones (official Drone Control Range + close-orbit drone tracking)
+				let droneApp = 0;
+				if ((off.drone_dps || 0) > 0) {
+					const dRange = off.drone_range_km > 0 ? off.drone_range_km : 45;
+					if (d <= dRange) {
+						const droneHit = this.ccpTurretHitChance(1.5, 2.5, 2.5, 85.0, effSpeed / 1500.0, sig);
+						droneApp = off.drone_dps * this.ccpTurretAvgDamageMult(droneHit);
+					}
+				}
+
 				const total = Math.round((turretApp + missileApp + droneApp) * 10) / 10;
 				const maxBase = Math.max(off.total_dps || 1, 1);
 				const hitPct = Math.min(100, Math.round((total / maxBase) * 100));
-				const dummyTargetEHP = 18000;
-				const ttk = total > 1 ? Math.round(dummyTargetEHP / total) + 's' : '∞';
+				const activeOp = (this.duelOpponents || []).find((o) => o.key === this.duelOpponentKey);
+				const targetEHP = (activeOp && activeOp.total_ehp) || 18000;
+				const ttk = total > 1 ? Math.round(targetEHP / total) + 's' : '∞';
 				return { dps: total, hitPct, ttk };
 			},
 
@@ -1143,13 +1491,30 @@
 					ctx.restore();
 				};
 
-				const optKM = (this.sim && this.sim.offense && this.sim.offense.optimal_range_km) || 14;
-				const fallKM = (this.sim && this.sim.offense && this.sim.offense.falloff_range_km) || 8;
+				const off = (this.sim && this.sim.offense) || {};
+				const optKM = off.optimal_range_km || 0;
+				const fallKM = off.falloff_range_km || 0;
+				const missileKM = off.missile_range_km || 0;
+				const droneKM = off.drone_range_km || 0;
+
 				drawRing(9, 'rgba(244, 63, 94, 0.55)', [3, 3], 'SCRAM 9km');
 				drawRing(24, 'rgba(251, 191, 36, 0.45)', [5, 4], 'POINT 24km');
-				drawRing(optKM, 'rgba(52, 211, 153, 0.85)', [], 'OPTIMAL ' + optKM + 'km');
-				if (fallKM > 0) {
-					drawRing(optKM + fallKM, 'rgba(56, 189, 248, 0.60)', [6, 4], 'FALLOFF');
+
+				if (off.has_pilot_web && (off.pilot_web_range_km || 0) > 0) {
+					drawRing(off.pilot_web_range_km, 'rgba(251, 146, 60, 0.72)', [2, 3], 'WEB ' + off.pilot_web_range_km + 'km');
+				}
+				if ((off.turret_dps || 0) > 0 && optKM > 0) {
+					drawRing(optKM, 'rgba(52, 211, 153, 0.85)', [], 'OPTIMAL ' + optKM + 'km');
+					if (fallKM > 0) {
+						const totalFall = Math.round((optKM + fallKM) * 10) / 10;
+						drawRing(totalFall, 'rgba(56, 189, 248, 0.60)', [6, 4], 'FALLOFF ' + totalFall + 'km');
+					}
+				}
+				if ((off.missile_dps || 0) > 0 && missileKM > 0) {
+					drawRing(missileKM, 'rgba(16, 185, 129, 0.85)', [], 'MISSILE ' + missileKM + 'km');
+				}
+				if ((off.drone_dps || 0) > 0 && droneKM > 0) {
+					drawRing(droneKM, 'rgba(167, 139, 250, 0.70)', [4, 4], 'DRONE ' + droneKM + 'km');
 				}
 
 				// Pilot ship center beacon
@@ -1207,30 +1572,1432 @@
 			// =================================================================
 			// Phase 3: 1v1 Duel & Boss Combat Timeline Simulator + SVG Chart
 			// =================================================================
+			selectDuelSavedFit(sf) {
+				if (!sf || !sf.fit) return;
+				this.duelOpponentMode = 'saved';
+				this.duelOpponentSavedID = 'saved-' + sf.id;
+				this.duelOpponentFit = JSON.parse(JSON.stringify(sf.fit));
+				this.runDuelSim();
+			},
+
+			selectDuelDoctrineFit(pr) {
+				if (!pr || !pr.fit) return;
+				this.duelOpponentMode = 'saved';
+				this.duelOpponentSavedID = 'doc-' + pr.key;
+				this.duelOpponentFit = JSON.parse(JSON.stringify(pr.fit));
+				this.runDuelSim();
+			},
+
 			async runDuelSim() {
 				this.duelRunning = true;
+				this.duelStale = false;
+				this.duelError = '';
 				try {
+					const payload = {
+						fit: this.fit,
+						opponent_key: this.duelOpponentKey,
+						range_km: Number(this.duelRangeKM) || 18,
+						enemy_web: this.duelEnemyWeb,
+						enemy_scram: this.duelEnemyScram,
+						enemy_neut: this.duelEnemyNeut,
+						include_sweep: true,
+					};
+					if (this.duelOpponentMode === 'saved' && this.duelOpponentFit) {
+						payload.opponent_fit = this.duelOpponentFit;
+					} else if (this.duelOpponentMode === 'eft' && this.duelOpponentEFT.trim()) {
+						payload.opponent_eft = this.duelOpponentEFT.trim();
+					}
 					const res = await fetch('/tactical/api/duel', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify(payload),
+					});
+					const data = await res.json();
+					if (!res.ok) {
+						this.duelError = data.error || 'Duel simulation failed';
+						return;
+					}
+					this.duelResult = data;
+					this.duelScrubIdx = Math.max(0, (data.points || []).length - 1);
+					if (!this.liveRunning && this.liveElapsedSec === 0) {
+						this.resetLiveArena();
+					}
+				} catch (_) {
+					this.duelError = 'Network error running duel simulation';
+				} finally {
+					this.duelRunning = false;
+				}
+			},
+
+			async fetchNPCs() {
+				this.loadingNPCs = true;
+				try {
+					const params = new URLSearchParams({
+						faction: this.npcFactionFilter === 'all' ? '' : this.npcFactionFilter,
+						q: this.npcSearchQuery || '',
+					});
+					const res = await fetch('/tactical/api/npcs?' + params.toString());
+					const data = await res.json();
+					this.npcResults = (data && data.npcs) || [];
+				} catch (_) {
+					this.npcResults = [];
+				} finally {
+					this.loadingNPCs = false;
+				}
+			},
+
+			selectPVESite(site) {
+				if (!site) return;
+				this.waveMode = 'curated';
+				this.activeSiteKey = site.key;
+				this.waveRangeKM = site.default_range_km || 18;
+				if (site.is_built_in) {
+					this.activeCustomSiteWaves = null;
+				} else {
+					this.activeCustomSiteWaves = site.waves || [];
+				}
+				this.runWaveSim();
+			},
+
+			addBuilderWave() {
+				if (this.customWaves.length >= 5) return;
+				const num = this.customWaves.length + 1;
+				this.customWaves.push({ wave_number: num, label: 'Wave ' + num, npcs: [] });
+				this.activeBuilderWaveIdx = this.customWaves.length - 1;
+			},
+
+			removeBuilderWave(idx) {
+				if (this.customWaves.length <= 1) return;
+				this.customWaves.splice(idx, 1);
+				this.customWaves.forEach((w, i) => {
+					w.wave_number = i + 1;
+					w.label = 'Wave ' + (i + 1);
+				});
+				this.activeBuilderWaveIdx = Math.min(this.activeBuilderWaveIdx, this.customWaves.length - 1);
+				this.runWaveSim();
+			},
+
+			addCustomWaveNPC(npc) {
+				if (!npc || !npc.type_id) return;
+				const wave = this.customWaves[this.activeBuilderWaveIdx] || this.customWaves[0];
+				if (!wave) return;
+				const existing = wave.npcs.find((x) => x.type_id === npc.type_id);
+				if (existing) {
+					existing.count = Math.min(20, existing.count + 1);
+				} else {
+					wave.npcs.push({
+						type_id: npc.type_id,
+						name: npc.name,
+						faction: npc.faction || '',
+						class: npc.class || '',
+						count: 1,
+					});
+				}
+				this.waveMode = 'custom_npc';
+				this.runWaveSim();
+			},
+
+			adjustCustomWaveNPC(idx, delta) {
+				const wave = this.customWaves[this.activeBuilderWaveIdx] || this.customWaves[0];
+				if (!wave || !wave.npcs[idx]) return;
+				wave.npcs[idx].count += delta;
+				if (wave.npcs[idx].count <= 0) {
+					wave.npcs.splice(idx, 1);
+				} else if (wave.npcs[idx].count > 20) {
+					wave.npcs[idx].count = 20;
+				}
+				if (this.customWaves.some((w) => w.npcs.length > 0)) {
+					this.runWaveSim();
+				}
+			},
+
+			async saveCustomPVESite() {
+				const name = (this.customSiteName || '').trim();
+				const nonEmptyWaves = this.customWaves.filter((w) => w.npcs && w.npcs.length > 0);
+				if (!name) {
+					this.notify('Enter a Site Name before saving');
+					return;
+				}
+				if (nonEmptyWaves.length === 0) {
+					this.notify('Add at least one NPC to save a custom site');
+					return;
+				}
+				this.savingPVESite = true;
+				try {
+					const res = await fetch('/tactical/api/pve-sites', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({
+							name: name,
+							faction: (nonEmptyWaves[0].npcs[0] && nonEmptyWaves[0].npcs[0].faction) || 'Custom',
+							category: 'Custom',
+							default_range_km: Number(this.waveRangeKM) || 18,
+							waves: nonEmptyWaves.map((w, i) => ({
+								wave_number: i + 1,
+								label: 'Wave ' + (i + 1),
+								npcs: w.npcs.map((n) => ({ type_id: n.type_id, name: n.name, count: n.count })),
+							})),
+						}),
+					});
+					const data = await res.json();
+					if (!res.ok) {
+						this.notify(data.error || 'Failed to save custom site');
+						return;
+					}
+					if (data && data.site) {
+						this.pveSites.push(data.site);
+						this.customSiteName = '';
+						this.selectPVESite(data.site);
+						this.notify('Saved custom site "' + data.site.name + '" to database');
+					}
+				} catch (_) {
+					this.notify('Network error saving custom site');
+				} finally {
+					this.savingPVESite = false;
+				}
+			},
+
+			async deleteCustomPVESite(site) {
+				if (!site || !site.id) return;
+				try {
+					const res = await fetch('/tactical/api/pve-sites/' + site.id, { method: 'DELETE' });
+					if (res.ok) {
+						this.pveSites = this.pveSites.filter((s) => s.id !== site.id);
+						if (this.activeSiteKey === site.key) {
+							this.activeSiteKey = 'sansha_refuge';
+							this.activeCustomSiteWaves = null;
+							this.runWaveSim();
+						}
+						this.notify('Deleted custom site');
+					}
+				} catch (_) {}
+			},
+
+			async runWaveSim() {
+				this.waveRunning = true;
+				this.waveStale = false;
+				try {
+					const payload = {
+						fit: this.fit,
+						scenario_key: this.waveScenarioKey,
+						priority: this.wavePriority,
+						range_km: Number(this.waveRangeKM) || 18,
+					};
+					if (this.waveMode === 'custom_npc') {
+						const nonEmpty = this.customWaves.filter((w) => w.npcs && w.npcs.length > 0);
+						if (nonEmpty.length > 0) {
+							payload.custom_waves = nonEmpty.map((w, i) => ({
+								wave_number: i + 1,
+								label: 'Wave ' + (i + 1),
+								npcs: w.npcs.map((x) => ({ type_id: x.type_id, name: x.name, count: x.count })),
+							}));
+						} else {
+							payload.site_key = this.activeSiteKey || 'sansha_refuge';
+						}
+					} else if (this.activeCustomSiteWaves && this.activeCustomSiteWaves.length > 0) {
+						payload.custom_waves = this.activeCustomSiteWaves;
+					} else {
+						payload.site_key = this.activeSiteKey || 'sansha_refuge';
+					}
+					const res = await fetch('/tactical/api/wave', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify(payload),
+					});
+					const data = await res.json();
+					if (res.ok) this.waveResult = data;
+				} catch (_) {
+				} finally {
+					this.waveRunning = false;
+				}
+			},
+
+			async runGankSim() {
+				this.gankRunning = true;
+				this.gankStale = false;
+				try {
+					const res = await fetch('/tactical/api/gank', {
 						method: 'POST',
 						headers: { 'Content-Type': 'application/json' },
 						body: JSON.stringify({
 							fit: this.fit,
-							opponent_key: this.duelOpponentKey,
-							range_km: Number(this.duelRangeKM) || 18,
-							enemy_web: this.duelEnemyWeb,
-							enemy_scram: this.duelEnemyScram,
-							enemy_neut: this.duelEnemyNeut,
+							security_status: Number(this.gankSec) || 0.6,
+							ganker_type: this.gankType,
+							ganker_count: Number(this.gankCount) || 3,
 						}),
 					});
 					const data = await res.json();
-					if (res.ok) {
-						this.duelResult = data;
-						this.duelScrubIdx = Math.max(0, (data.points || []).length - 1);
+					if (res.ok) this.gankResult = data;
+				} catch (_) {
+				} finally {
+					this.gankRunning = false;
+				}
+			},
+
+			waveTimelineSVG() {
+				if (!this.waveResult || !this.waveResult.points || this.waveResult.points.length < 2) return '';
+				const pts = this.waveResult.points;
+				const W = 560, H = 148, padL = 34, padR = 14, padT = 12, padB = 20;
+				const innerW = W - padL - padR;
+				const innerH = H - padT - padB;
+				const maxT = Math.max(pts[pts.length - 1].second || 1, 1);
+				const maxEnemies = Math.max(this.waveResult.total_enemies || 1, 1);
+				const xOf = (s) => padL + (s / maxT) * innerW;
+				const yPct = (p) => padT + (1 - Math.max(0, Math.min(100, p)) / 100) * innerH;
+
+				let svg = '';
+				for (const g of [0, 50, 100]) {
+					const y = yPct(g);
+					svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.15)" stroke-width="1"/>`;
+					svg += `<text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="8.5" font-family="monospace">${g}%</text>`;
+				}
+				const poly = (fn) => pts.map((p) => `${xOf(p.second).toFixed(1)},${yPct(fn(p)).toFixed(1)}`).join(' ');
+				svg += `<polyline fill="none" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="4 3" points="${poly((p) => p.pilot_cap_pct)}"/>`;
+				svg += `<polyline fill="none" stroke="#fb7185" stroke-width="1.8" points="${poly((p) => (p.enemies_alive / maxEnemies) * 100)}"/>`;
+				svg += `<polyline fill="none" stroke="#34d399" stroke-width="2.2" points="${poly((p) => p.pilot_hp_pct)}"/>`;
+				svg += `<text x="${padL}" y="${H - 4}" fill="#94a3b8" font-size="8.5" font-family="monospace">0s</text>`;
+				svg += `<text x="${W - padR}" y="${H - 4}" text-anchor="end" fill="#94a3b8" font-size="8.5" font-family="monospace">${maxT}s</text>`;
+				return svg;
+			},
+
+			// =================================================================
+			// Combat Arena Fase 3: Real-Time 60 fps Live Flight & Combat Sandbox
+			// =================================================================
+			openLiveArenaModal(autoStart = false) {
+				this.liveMode = '1v1';
+				this.liveModalOpen = true;
+				if (!this.npcResults || this.npcResults.length === 0) {
+					this.fetchNPCs();
+				}
+				if (this.duelOpponentMode === 'preset') {
+					this.liveOpponentSelect = 'preset:' + (this.duelOpponentKey || 'l3_boss');
+					this.liveCustomEnemy = null;
+				}
+				this.resetLiveArena();
+				this.$nextTick(() => {
+					requestAnimationFrame(() => {
+						this.drawLiveArenaCanvas();
+						if (autoStart) this.toggleLiveArena();
+					});
+				});
+			},
+
+			async openLiveWaveModal() {
+				if (!this.waveResult || !this.waveResult.resolved_waves || this.waveResult.resolved_waves.length === 0) {
+					await this.runWaveSim();
+				}
+				this.liveMode = 'wave';
+				this.liveModalOpen = true;
+				this.resetLiveArena();
+				this.$nextTick(() => {
+					requestAnimationFrame(() => {
+						this.drawLiveArenaCanvas();
+						this.toggleLiveArena();
+					});
+				});
+			},
+
+			spawnWaveEnemies(specs, waveNum) {
+				const list = [];
+				let seq = 1;
+				const total = specs.reduce((a, b) => a + Math.max(1, b.count || 1), 0);
+				for (const sp of specs) {
+					const cnt = Math.max(1, sp.count || 1);
+					for (let i = 1; i <= cnt; i++) {
+						const angle = ((seq - 1) / Math.max(1, total)) * Math.PI * 1.4 - Math.PI * 0.7;
+						const distM = Math.max(10000, Math.min(26000, (sp.optimal_km || 18) * 950));
+						list.push({
+							id: 'w' + waveNum + '-' + seq,
+							name: cnt > 1 ? (sp.name + ' #' + i) : sp.name,
+							cls: sp.class || 'Cruiser',
+							x: Math.cos(angle) * distM,
+							y: Math.sin(angle) * distM,
+							vx: 0,
+							vy: 0,
+							heading: angle + Math.PI,
+							maxHP: Math.max(sp.ehp || 5000, 300),
+							hp: Math.max(sp.ehp || 5000, 300),
+							dps: sp.dps || 80,
+							activeTank: 0,
+							optKM: sp.optimal_km || 16,
+							fallKM: sp.falloff_km || 8,
+							tracking: sp.tracking_score || 40,
+							speedMS: sp.speed_ms || 260,
+							sigM: sp.sig_radius_m || 120,
+							hasWeb: !!sp.has_web,
+							hasScram: !!sp.has_scram,
+							neutGJs: sp.neut_gjs || 0,
+							dmgProfile: sp.damage_profile || { em: 0.25, thermal: 0.35, kinetic: 0.25, explosive: 0.15 },
+							alive: true,
+							trail: [],
+						});
+						seq++;
+					}
+				}
+				return list;
+			},
+
+			getLivePrimaryEnemy() {
+				const st = this.liveState;
+				if (!st || !st.enemies || st.enemies.length === 0) return null;
+				let t = st.enemies.find((e) => e.id === st.targetId && e.alive);
+				if (!t) {
+					t = st.enemies.find((e) => e.alive) || st.enemies[0];
+					if (t) st.targetId = t.id;
+				}
+				st.enemy = t;
+				return t;
+			},
+
+			lockLiveEnemy(id) {
+				if (!this.liveState || !this.liveState.enemies) return;
+				const found = this.liveState.enemies.find((e) => e.id === id && e.alive);
+				if (found) {
+					this.liveState.targetId = found.id;
+					this.liveState.enemy = found;
+					this.drawLiveArenaCanvas();
+				}
+			},
+
+			handleLiveCanvasClick(ev) {
+				const canvas = this.$refs.liveArenaCanvas;
+				const st = this.liveState;
+				if (!canvas || !st || !st.enemies) return;
+				const rect = canvas.getBoundingClientRect();
+				const clickX = ev.clientX - rect.left;
+				const clickY = ev.clientY - rect.top;
+				const w = canvas.clientWidth || 560;
+				const h = canvas.clientHeight || 340;
+				const cx = w / 2, cy = h / 2;
+				const pxPerM = st.lastPxPerM || ((Math.min(w, h) * 0.44) / 20000);
+
+				let best = null, bestD = 30;
+				for (const e of st.enemies) {
+					if (!e.alive) continue;
+					const ex = cx + e.x * pxPerM;
+					const ey = cy + e.y * pxPerM;
+					const d = Math.hypot(clickX - ex, clickY - ey);
+					if (d < bestD) {
+						bestD = d;
+						best = e;
+					}
+				}
+				if (best) {
+					this.lockLiveEnemy(best.id);
+				}
+			},
+
+			async selectLiveOpponent(val) {
+				if (!val) return;
+				this.liveOpponentSelect = val;
+				this.pauseLiveArena();
+
+				if (val.startsWith('preset:')) {
+					this.duelOpponentMode = 'preset';
+					this.duelOpponentKey = val.slice(7);
+					this.duelResult = null;
+					this.liveCustomEnemy = null;
+					this.resetLiveArena();
+					return;
+				}
+
+				this.liveLoadingEnemy = true;
+				try {
+					if (val.startsWith('saved:') || val.startsWith('doc:')) {
+						let targetFit = null;
+						if (val.startsWith('saved:')) {
+							const id = Number(val.slice(6));
+							const sf = (this.savedFittings || []).find((x) => x.id === id);
+							if (sf && sf.fit) targetFit = sf.fit;
+						} else {
+							const key = val.slice(4);
+							const pr = (this.presets || []).find((x) => x.key === key);
+							if (pr && pr.fit) targetFit = pr.fit;
+						}
+						if (targetFit) {
+							const res = await fetch('/tactical/api/duel', {
+								method: 'POST',
+								headers: { 'Content-Type': 'application/json' },
+								body: JSON.stringify({
+									fit: this.fit,
+									opponent_fit: targetFit,
+									range_km: Number(this.duelRangeKM) || 18,
+									enemy_web: this.duelEnemyWeb,
+									enemy_scram: this.duelEnemyScram,
+									enemy_neut: this.duelEnemyNeut,
+								}),
+							});
+							const data = await res.json();
+							if (res.ok && data && data.opponent) {
+								this.liveCustomEnemy = data.opponent;
+							}
+						}
+					} else if (val.startsWith('npc:')) {
+						const tid = Number(val.slice(4));
+						const npc = (this.npcResults || []).find((x) => x.type_id === tid);
+						const res = await fetch('/tactical/api/wave', {
+							method: 'POST',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify({
+								fit: this.fit,
+								range_km: Number(this.duelRangeKM) || 18,
+								custom_npcs: [{ type_id: tid, name: (npc && npc.name) || ('NPC #' + tid), count: 1 }],
+							}),
+						});
+						const data = await res.json();
+						const eSpec = data && data.scenario && data.scenario.enemies && data.scenario.enemies[0];
+						if (res.ok && eSpec) {
+							this.liveCustomEnemy = {
+								name: eSpec.name,
+								total_ehp: eSpec.ehp,
+								dps: eSpec.dps,
+								active_tank_ehps: 0,
+								optimal_km: eSpec.optimal_km,
+								falloff_km: eSpec.falloff_km,
+								tracking_score: eSpec.tracking_score,
+								speed_ms: eSpec.speed_ms,
+								sig_radius_m: eSpec.sig_radius_m,
+								neut_gjs: eSpec.neut_gjs,
+								damage_profile: eSpec.damage_profile,
+							};
+							this.duelEnemyWeb = !!eSpec.has_web;
+							this.duelEnemyScram = !!eSpec.has_scram;
+							this.duelEnemyNeut = (eSpec.neut_gjs || 0) > 0;
+						}
 					}
 				} catch (_) {
 				} finally {
-					this.duelRunning = false;
+					this.liveLoadingEnemy = false;
+					this.resetLiveArena();
 				}
+			},
+
+			closeLiveArenaModal() {
+				this.pauseLiveArena();
+				this.liveModalOpen = false;
+			},
+
+			resetLiveArena() {
+				this.pauseLiveArena();
+				const s = this.sim;
+				const maxS = (s && s.shield && s.shield.raw_hp) || 2000;
+				const maxA = (s && s.armor && s.armor.raw_hp) || 2500;
+				const maxH = (s && s.structure && s.structure.raw_hp) || 1800;
+				const maxCap = (s && s.capacitor && s.capacitor.capacity_gj) || 1200;
+
+				this.liveRunning = false;
+				this.liveFinished = false;
+				this.liveOutcome = '';
+				this.liveElapsedSec = 0;
+				this.liveAccumSec = 0;
+				this.liveHeatPct = 0;
+				this.liveBurnedOut = false;
+				this.liveBannerText = '';
+				this.liveBannerLife = 0;
+				this.liveBeams = [];
+				this.liveFloaters = [];
+				this.liveTrailPilot = [];
+				this.liveTrailEnemy = [];
+
+				let enemies = [];
+				let waveQueue = [];
+				let totalWaves = 1;
+				let siteName = '';
+				let bountyISK = 0;
+				let pilotStartX = -9000;
+
+				if (this.liveMode === 'wave' && this.waveResult && this.waveResult.resolved_waves && this.waveResult.resolved_waves.length > 0) {
+					const rw = this.waveResult.resolved_waves;
+					enemies = this.spawnWaveEnemies(rw[0], 1);
+					waveQueue = rw.slice(1);
+					totalWaves = rw.length;
+					siteName = (this.waveResult.scenario && this.waveResult.scenario.name) || 'Multi-Wave Site';
+					bountyISK = this.waveResult.est_reward_isk || 0;
+					pilotStartX = -11000;
+				} else {
+					const activeOp = this.liveCustomEnemy
+						|| (this.duelResult && this.duelResult.opponent)
+						|| (this.duelOpponents || []).find((o) => o.key === this.duelOpponentKey)
+						|| { name: 'L3 Pirate Cruiser Boss', total_ehp: 24000, dps: 210, active_tank_ehps: 45, optimal_km: 20, falloff_km: 10, tracking_score: 32, speed_ms: 240, sig_radius_m: 140, neut_gjs: 0 };
+					const startDistM = Math.max(8000, Math.min(35000, (Number(this.duelRangeKM) || 18) * 1000));
+					pilotStartX = -startDistM * 0.45;
+					enemies = [{
+						id: 'e1',
+						name: activeOp.name || 'Hostile Cruiser',
+						cls: 'Cruiser',
+						x: startDistM * 0.55,
+						y: 0,
+						vx: 0,
+						vy: 0,
+						heading: Math.PI,
+						maxHP: Math.max(activeOp.total_ehp || 20000, 1000),
+						hp: Math.max(activeOp.total_ehp || 20000, 1000),
+						dps: activeOp.dps || 210,
+						activeTank: activeOp.active_tank_ehps || 40,
+						optKM: activeOp.optimal_km || 18,
+						fallKM: activeOp.falloff_km || 10,
+						tracking: activeOp.tracking_score || 35,
+						speedMS: activeOp.speed_ms || 250,
+						sigM: activeOp.sig_radius_m || 135,
+						hasWeb: false,
+						hasScram: false,
+						neutGJs: activeOp.neut_gjs || 0,
+						dmgProfile: activeOp.damage_profile || { em: 0.25, thermal: 0.35, kinetic: 0.25, explosive: 0.15 },
+						alive: true,
+						trail: [],
+					}];
+				}
+
+				const primary = enemies[0];
+				const initDistM = primary ? Math.hypot(primary.x - pilotStartX, primary.y) : 18000;
+
+				const liveMods = ((s && s.live_modules) || []).map((m) => ({
+					...m,
+					active: !!m.starts_active,
+					charges: m.uses_charges ? (m.max_charges || 8) : 0,
+					cycleAccum: 0,
+					stopReason: '',
+				}));
+
+				this.liveState = {
+					pilot: {
+						x: pilotStartX,
+						y: 0,
+						vx: 0,
+						vy: 0,
+						heading: 0,
+						maxShield: maxS, shield: maxS,
+						maxArmor: maxA, armor: maxA,
+						maxHull: maxH, hull: maxH,
+						maxCap: maxCap, cap: maxCap,
+					},
+					modules: liveMods,
+					cappedOut: false,
+					enemy: primary,
+					enemies: enemies,
+					targetId: primary ? primary.id : '',
+					waveNum: 1,
+					totalWaves: totalWaves,
+					waveQueue: waveQueue,
+					siteName: siteName,
+					bountyISK: bountyISK,
+					distKM: Math.round(initDistM / 100) / 10,
+					transversalMS: 0,
+					angularRadS: 0,
+					pilotAppliedDPS: 0,
+					pilotExpectedDPS: 0,
+					pilotHitPct: 100,
+					pilotFireStatus: 'OK',
+					pilotDmgHistory: [],
+					enemyAppliedDPS: 0,
+					scrammedNow: false,
+					lastPxPerM: 0.01,
+				};
+				this.$nextTick(() => this.drawLiveArenaCanvas());
+			},
+
+			toggleLiveModule(id) {
+				const st = this.liveState;
+				if (!st || !Array.isArray(st.modules)) return;
+				const m = st.modules.find((x) => x.id === id);
+				if (!m) return;
+				if (m.active) {
+					m.active = false;
+					m.stopReason = '';
+					return;
+				}
+				if (m.uses_charges && m.charges <= 0) {
+					m.stopReason = 'EMPTY';
+					this.liveFloaters.push({ x: st.pilot.x, y: st.pilot.y, text: 'NO CHARGES!', color: '#f59e0b', life: 1.1, dy: 0 });
+					return;
+				}
+				if (m.category === 'prop_mwd' && st.scrammedNow) {
+					m.stopReason = 'SCRAM';
+					this.liveFloaters.push({ x: st.pilot.x, y: st.pilot.y, text: 'MWD SCRAMMED!', color: '#fb7185', life: 1.1, dy: 0 });
+					return;
+				}
+				if ((m.cap_need_gj || 0) > 0 && st.pilot.cap < m.cap_need_gj) {
+					m.stopReason = 'CAP';
+					this.liveFloaters.push({ x: st.pilot.x, y: st.pilot.y, text: 'LOW CAPACITOR!', color: '#fb7185', life: 1.1, dy: 0 });
+					return;
+				}
+				m.active = true;
+				m.stopReason = '';
+				m.cycleAccum = 0;
+			},
+
+			computeLiveResists(baseRes, modules, category, bonKey) {
+				const base = baseRes || { em: 0, thermal: 0, kinetic: 0, explosive: 0 };
+				const res = [
+					1 - (base.em || 0) / 100,
+					1 - (base.thermal || 0) / 100,
+					1 - (base.kinetic || 0) / 100,
+					1 - (base.explosive || 0) / 100,
+				];
+				const modsPerType = [[], [], [], []];
+				for (const m of (modules || [])) {
+					if (!m.active || m.category !== category) continue;
+					const b = m[bonKey];
+					if (!Array.isArray(b)) continue;
+					for (let i = 0; i < 4; i++) {
+						if ((b[i] || 0) > 0) modsPerType[i].push(b[i]);
+					}
+				}
+				for (let i = 0; i < 4; i++) {
+					if (modsPerType[i].length === 0) continue;
+					modsPerType[i].sort((a, b) => b - a);
+					for (let k = 0; k < modsPerType[i].length; k++) {
+						const pen = Math.exp(-Math.pow(k / 2.67, 2));
+						res[i] *= (1 - modsPerType[i][k] * pen);
+					}
+					res[i] = Math.max(0.05, Math.min(1.0, res[i]));
+				}
+				return {
+					em: (1 - res[0]) * 100,
+					thermal: (1 - res[1]) * 100,
+					kinetic: (1 - res[2]) * 100,
+					explosive: (1 - res[3]) * 100,
+				};
+			},
+
+			toggleLiveArena() {
+				if (!this.liveState || this.liveFinished) {
+					this.resetLiveArena();
+				}
+				if (this.liveRunning) {
+					this.pauseLiveArena();
+					return;
+				}
+				this.liveRunning = true;
+				this.liveLastTs = performance.now();
+				const loop = (ts) => {
+					if (!this.liveRunning) return;
+					const rawDt = Math.min(0.05, Math.max(0.001, (ts - this.liveLastTs) / 1000));
+					this.liveLastTs = ts;
+					const dt = rawDt * (Number(this.liveSpeedMult) || 1);
+					this.stepLivePhysics(dt);
+					this.drawLiveArenaCanvas();
+					if (this.liveRunning) {
+						this.liveAnimId = requestAnimationFrame(loop);
+					}
+				};
+				this.liveAnimId = requestAnimationFrame(loop);
+			},
+
+			pauseLiveArena() {
+				this.liveRunning = false;
+				if (this.liveAnimId) {
+					cancelAnimationFrame(this.liveAnimId);
+					this.liveAnimId = null;
+				}
+			},
+
+			setLiveCommand(cmd) {
+				this.liveCommand = cmd;
+			},
+
+			liveLayerDmgMult(layer, prof) {
+				if (!layer || !layer.resists) return 0.55;
+				const r = layer.resists;
+				const p = prof || { em: 0.25, thermal: 0.25, kinetic: 0.25, explosive: 0.25 };
+				const m = (p.em || 0) * (1 - (r.em || 0) / 100)
+					+ (p.thermal || 0) * (1 - (r.thermal || 0) / 100)
+					+ (p.kinetic || 0) * (1 - (r.kinetic || 0) / 100)
+					+ (p.explosive || 0) * (1 - (r.explosive || 0) / 100);
+				return Math.max(0.05, m);
+			},
+
+			stepLivePhysics(dt) {
+				const st = this.liveState;
+				if (!st || this.liveFinished) return;
+				const s = this.sim;
+				const nav = (s && s.navigation) || {};
+				const off = (s && s.offense) || {};
+				const p = st.pilot;
+				const target = this.getLivePrimaryEnemy();
+				if (!target) return;
+
+				if (this.liveBannerLife > 0) {
+					this.liveBannerLife = Math.max(0, this.liveBannerLife - dt);
+				}
+
+				const dx = target.x - p.x;
+				const dy = target.y - p.y;
+				const distM = Math.max(500, Math.hypot(dx, dy));
+				const ux = dx / distM;
+				const uy = dy / distM;
+				const tx = -uy;
+				const ty = ux;
+
+				// Check live EWAR from ALL surviving enemies + manual checkboxes
+				let anyScram = this.duelEnemyScram && distM <= 9500;
+				let anyWeb = this.duelEnemyWeb && distM <= 11000;
+				for (const en of st.enemies) {
+					if (!en.alive) continue;
+					const ed = Math.hypot(en.x - p.x, en.y - p.y);
+					if (en.hasScram && ed <= 10000) anyScram = true;
+					if (en.hasWeb && ed <= 12000) anyWeb = true;
+				}
+				const scrammed = anyScram && nav.has_active_mwd;
+				st.scrammedNow = scrammed;
+
+				// Auto-stop any active MWD module when warp-scrambled
+				const mods = st.modules || [];
+				if (anyScram) {
+					for (const m of mods) {
+						if (m.category === 'prop_mwd' && m.active) {
+							m.active = false;
+							m.stopReason = 'SCRAM';
+						}
+					}
+				}
+				const hasActiveMWDMod = mods.some((m) => m.category === 'prop_mwd' && m.active);
+				const hasActiveABMod = mods.some((m) => m.category === 'prop_ab' && m.active);
+				const hasAnyPropMod = mods.some((m) => m.category === 'prop_mwd' || m.category === 'prop_ab');
+				let pilotMaxSpd = nav.scrammed_velocity_ms || Math.max(180, (nav.max_velocity_ms || 450) * 0.35);
+				if (hasActiveMWDMod) {
+					pilotMaxSpd = nav.max_velocity_ms || 450;
+				} else if (hasActiveABMod) {
+					pilotMaxSpd = nav.has_active_mwd ? (nav.scrammed_velocity_ms || 350) : (nav.max_velocity_ms || 450);
+				} else if (!hasAnyPropMod) {
+					pilotMaxSpd = nav.max_velocity_ms || 300;
+				}
+				if (anyWeb) pilotMaxSpd *= 0.40;
+
+				// Desired velocity vector for pilot relative to locked primary target
+				let desiredPx = 0, desiredPy = 0;
+				const orbitDesired = (targetR) => {
+					const radialErr = (distM - targetR) / Math.max(targetR, 2000);
+					const radialMix = Math.max(-0.85, Math.min(0.85, radialErr * 1.4));
+					const vx = ux * radialMix + tx * (1 - Math.abs(radialMix) * 0.45);
+					const vy = uy * radialMix + ty * (1 - Math.abs(radialMix) * 0.45);
+					const norm = Math.hypot(vx, vy) || 1;
+					return [vx / norm * pilotMaxSpd, vy / norm * pilotMaxSpd];
+				};
+				switch (this.liveCommand) {
+					case 'approach':
+						desiredPx = ux * pilotMaxSpd;
+						desiredPy = uy * pilotMaxSpd;
+						break;
+					case 'orbit_5':
+						[desiredPx, desiredPy] = orbitDesired(5000);
+						break;
+					case 'orbit_12':
+						[desiredPx, desiredPy] = orbitDesired(12000);
+						break;
+					case 'orbit_22':
+						[desiredPx, desiredPy] = orbitDesired(22000);
+						break;
+					case 'keep_range': {
+						const prefR = Math.max(4000, ((off.optimal_range_km || 14) * 0.85) * 1000);
+						if (distM > prefR + 1200) { desiredPx = ux * pilotMaxSpd; desiredPy = uy * pilotMaxSpd; }
+						else if (distM < prefR - 1200) { desiredPx = -ux * pilotMaxSpd; desiredPy = -uy * pilotMaxSpd; }
+						break;
+					}
+					case 'burn_away':
+						desiredPx = -ux * pilotMaxSpd;
+						desiredPy = -uy * pilotMaxSpd;
+						break;
+				}
+
+				const alignTau = Math.max(1.2, (nav.align_time_seconds || 4.5) * 0.45);
+				const lerpP = Math.min(1, dt / alignTau);
+				p.vx += (desiredPx - p.vx) * lerpP;
+				p.vy += (desiredPy - p.vy) * lerpP;
+				p.x += p.vx * dt;
+				p.y += p.vy * dt;
+				if (Math.hypot(p.vx, p.vy) > 5) p.heading = Math.atan2(p.vy, p.vx);
+
+				// Update every alive enemy ship independently
+				const activeWebMod = (st.modules || []).find((m) => m.category === 'web' && m.active);
+				const webRangeM = ((activeWebMod && activeWebMod.web_range_km) || off.pilot_web_range_km || 10) * 1000;
+				const webFactor = (activeWebMod && activeWebMod.web_factor) || off.pilot_web_factor || 0.55;
+				let sumX = p.x, sumY = p.y, bodyCount = 1;
+				for (let idx = 0; idx < st.enemies.length; idx++) {
+					const e = st.enemies[idx];
+					if (!e.alive) continue;
+					const edx = e.x - p.x;
+					const edy = e.y - p.y;
+					const edist = Math.max(500, Math.hypot(edx, edy));
+					const eux = edx / edist;
+					const euy = edy / edist;
+					const etx = -euy;
+					const ety = eux;
+
+					let enemyMaxSpd = e.speedMS || 250;
+					if (e.id === target.id && activeWebMod && edist <= webRangeM) {
+						enemyMaxSpd *= (1 - webFactor);
+					}
+					const ePrefM = Math.max(3500, e.optKM * 880);
+					const eErr = (edist - ePrefM) / Math.max(ePrefM, 2500);
+					const eRad = Math.max(-0.85, Math.min(0.85, eErr * 1.3));
+					const orbitSign = idx % 2 === 0 ? -1 : 1;
+					const eDirX = (-eux) * eRad + (etx * orbitSign) * (1 - Math.abs(eRad) * 0.4);
+					const eDirY = (-euy) * eRad + (ety * orbitSign) * (1 - Math.abs(eRad) * 0.4);
+					const eNorm = Math.hypot(eDirX, eDirY) || 1;
+					const lerpE = Math.min(1, dt / 2.2);
+					e.vx += ((eDirX / eNorm) * enemyMaxSpd - e.vx) * lerpE;
+					e.vy += ((eDirY / eNorm) * enemyMaxSpd - e.vy) * lerpE;
+					e.x += e.vx * dt;
+					e.y += e.vy * dt;
+					if (Math.hypot(e.vx, e.vy) > 5) e.heading = Math.atan2(e.vy, e.vx);
+
+					sumX += e.x; sumY += e.y; bodyCount++;
+				}
+
+				// Softly recenter camera around battlefield centroid
+				const midX = sumX / bodyCount;
+				const midY = sumY / bodyCount;
+				p.x -= midX; p.y -= midY;
+				for (const e of st.enemies) {
+					e.x -= midX; e.y -= midY;
+					if (e.alive) {
+						e.trail.push({ x: e.x, y: e.y });
+						if (e.trail.length > 28) e.trail.shift();
+					}
+				}
+				this.liveTrailPilot.push({ x: p.x, y: p.y });
+				if (this.liveTrailPilot.length > 42) this.liveTrailPilot.shift();
+
+				// True 2D vector transversal & angular velocity vs locked primary target
+				const relVx = target.vx - p.vx;
+				const relVy = target.vy - p.vy;
+				const radialComp = relVx * ux + relVy * uy;
+				const transVx = relVx - radialComp * ux;
+				const transVy = relVy - radialComp * uy;
+				const transMS = Math.hypot(transVx, transVy);
+				st.distKM = Math.round((distM / 1000) * 10) / 10;
+				st.transversalMS = Math.round(transMS);
+				st.angularRadS = Math.round((transMS / distM) * 10000) / 10000;
+
+				this.liveBeams = this.liveBeams
+					.map((b) => ({ ...b, life: b.life - dt }))
+					.filter((b) => b.life > 0);
+				this.liveFloaters = this.liveFloaters
+					.map((f) => ({ ...f, life: f.life - dt, dy: f.dy - 26 * dt }))
+					.filter((f) => f.life > 0);
+
+				this.liveAccumSec += dt;
+				while (this.liveAccumSec >= 1.0 && !this.liveFinished) {
+					this.liveAccumSec -= 1.0;
+					this.liveElapsedSec += 1;
+					this.stepLiveCombatTick(scrammed);
+				}
+			},
+
+			stepLiveCombatTick(scrammed) {
+				const st = this.liveState;
+				const s = this.sim;
+				if (!st || !s) return;
+				const p = st.pilot;
+				const target = this.getLivePrimaryEnemy();
+				if (!target) return;
+				const off = s.offense || {};
+				const nav = s.navigation || {};
+				const cap = s.capacitor || {};
+
+				// Always compute live geometry directly against the currently locked target
+				const tdx = target.x - p.x;
+				const tdy = target.y - p.y;
+				const tDistM = Math.max(500, Math.hypot(tdx, tdy));
+				const tux = tdx / tDistM;
+				const tuy = tdy / tDistM;
+				const trvx = target.vx - p.vx;
+				const trvy = target.vy - p.vy;
+				const tRad = trvx * tux + trvy * tuy;
+				const transMS = Math.hypot(trvx - tRad * tux, trvy - tRad * tuy);
+				const distKM = tDistM / 1000;
+				const angularRadS = transMS / tDistM;
+
+				// Overheat thermal management
+				if (this.liveOverheat && !this.liveBurnedOut) {
+					this.liveHeatPct = Math.min(100, this.liveHeatPct + 4.5);
+					if (this.liveHeatPct >= 100) {
+						this.liveBurnedOut = true;
+						this.liveOverheat = false;
+						this.liveFloaters.push({ x: p.x, y: p.y, text: 'WEAPONS OVERHEATED!', color: '#fb7185', life: 1.5, dy: 0 });
+					}
+				} else {
+					this.liveHeatPct = Math.max(0, this.liveHeatPct - 3.0);
+					if (this.liveBurnedOut && this.liveHeatPct <= 50) this.liveBurnedOut = false;
+				}
+				const heatDmgMult = this.liveBurnedOut ? 0 : (this.liveOverheat ? 1.15 : 1.0);
+
+				// 1. Pilot Applied DPS against locked primary target (Per-Turret CCP Multi-Roll + Expected DPS)
+				let pilotTurret = 0, pilotMissile = 0, pilotDrone = 0;
+				let expectedTurret = 0, expectedMissile = 0, expectedDrone = 0;
+				let hitQualityLabel = 'HITS';
+				let turretHitP = 0;
+				let turretHits = 0, turretWrecks = 0;
+				const hasTurrets = (off.turret_dps || 0) > 0;
+				const hasMissiles = (off.missile_dps || 0) > 0;
+				const hasDrones = (off.drone_dps || 0) > 0;
+				const maxLockKM = (s.targeting && s.targeting.max_targeting_range_km) || 0;
+				const outOfLock = maxLockKM > 0 && distKM > maxLockKM;
+				const weaponsNeedCap = (cap.weapon_drain_gjs || 0) > 0;
+				const weaponsCappedOut = weaponsNeedCap && p.cap <= p.maxCap * 0.04;
+
+				if (!outOfLock && !weaponsCappedOut && hasTurrets && heatDmgMult > 0) {
+					const opt = Math.max(off.optimal_range_km || 1, 1);
+					const fall = Math.max(off.falloff_range_km || 0.5, 0.5);
+					turretHitP = this.ccpTurretHitChance(distKM, opt, fall, off.turret_tracking, angularRadS, target.sigM);
+					expectedTurret = off.turret_dps * this.ccpTurretAvgDamageMult(turretHitP) * heatDmgMult;
+
+					// Roll per fitted turret (exact CCP distribution; avoids binary 0 vs 1-shot spikes)
+					const gunCount = Math.max(1, (s.fitting && s.fitting.turrets_used) || 4);
+					const perGunDPS = (off.turret_dps * heatDmgMult) / gunCount;
+					let maxMult = 0;
+					for (let g = 0; g < gunCount; g++) {
+						const roll = Math.random();
+						if (roll < 0.01 && roll < turretHitP) {
+							pilotTurret += perGunDPS * 3.0;
+							turretWrecks++;
+							turretHits++;
+							maxMult = Math.max(maxMult, 3.0);
+						} else if (roll < turretHitP) {
+							const mult = roll + 0.49;
+							pilotTurret += perGunDPS * mult;
+							turretHits++;
+							maxMult = Math.max(maxMult, mult);
+						}
+					}
+					if (turretWrecks > 0) {
+						hitQualityLabel = 'WRECKS';
+					} else if (turretHits > 0) {
+						hitQualityLabel = maxMult > 1.21 ? 'SMASHES' : (maxMult > 0.91 ? 'PENETRATES' : (maxMult > 0.67 ? 'HITS' : 'GLANCES'));
+					} else {
+						hitQualityLabel = 'MISS';
+					}
+				}
+				if (!outOfLock && hasMissiles && heatDmgMult > 0) {
+					const mRange = off.missile_range_km || Math.max(off.optimal_range_km || 28, 28);
+					if (distKM <= mRange) {
+						const eSpd = Math.hypot(target.vx, target.vy);
+						pilotMissile = off.missile_dps * this.ccpMissileApplication(target.sigM, eSpd, off.missile_exp_radius_m, off.missile_exp_vel_ms, off.missile_drf) * heatDmgMult;
+						expectedMissile = pilotMissile;
+					}
+				}
+				if (!outOfLock && hasDrones) {
+					const dRange = off.drone_range_km || 45;
+					if (distKM <= dRange) {
+						const eSpd = Math.hypot(target.vx, target.vy);
+						const dHit = this.ccpTurretHitChance(1.5, 2.5, 2.5, 85, eSpd / 1500, target.sigM);
+						pilotDrone = off.drone_dps * this.ccpTurretAvgDamageMult(dHit);
+						expectedDrone = pilotDrone;
+					}
+				}
+				const pilotTotal = pilotTurret + pilotMissile + pilotDrone;
+				const expectedTotal = expectedTurret + expectedMissile + expectedDrone;
+				const baseMaxDPS = Math.max(1, (off.turret_dps || 0) * heatDmgMult + (off.missile_dps || 0) * heatDmgMult + (off.drone_dps || 0));
+
+				// Rolling 3-second dealt DPS + exact CCP Expected DPS & Fire Status
+				if (!Array.isArray(st.pilotDmgHistory)) st.pilotDmgHistory = [];
+				st.pilotDmgHistory.push(pilotTotal);
+				if (st.pilotDmgHistory.length > 3) st.pilotDmgHistory.shift();
+				const rollingDPS = st.pilotDmgHistory.reduce((a, b) => a + b, 0) / st.pilotDmgHistory.length;
+
+				st.pilotExpectedDPS = Math.round(expectedTotal * 10) / 10;
+				st.pilotAppliedDPS = Math.round(rollingDPS * 10) / 10;
+				st.pilotHitPct = hasTurrets && !hasMissiles && !hasDrones
+					? Math.round(turretHitP * 100)
+					: Math.min(100, Math.round((expectedTotal / baseMaxDPS) * 100));
+
+				if (!hasTurrets && !hasMissiles && !hasDrones) {
+					st.pilotFireStatus = 'NO WEAPONS';
+				} else if (outOfLock) {
+					st.pilotFireStatus = 'OUT OF LOCK';
+				} else if (weaponsCappedOut && !hasMissiles && !hasDrones) {
+					st.pilotFireStatus = 'CAPPED OUT';
+				} else if (this.liveBurnedOut && !hasDrones) {
+					st.pilotFireStatus = 'OVERHEATED';
+				} else if (expectedTotal < 1) {
+					st.pilotFireStatus = 'OUT OF RANGE';
+				} else {
+					st.pilotFireStatus = 'OK';
+				}
+
+				if (outOfLock) {
+					this.liveFloaters.push({ x: target.x, y: target.y, text: 'OUT OF LOCK', color: '#f59e0b', life: 0.9, dy: 0 });
+				} else if (weaponsCappedOut && pilotTotal === 0) {
+					this.liveFloaters.push({ x: p.x, y: p.y, text: 'CAPPED OUT!', color: '#fb7185', life: 0.95, dy: 0 });
+				} else if (pilotTotal > 0) {
+					this.liveBeams.push({ x1: p.x, y1: p.y, x2: target.x, y2: target.y, color: pilotMissile > pilotTurret ? '#fbbf24' : '#38bdf8', life: 0.45, maxLife: 0.45 });
+					this.liveFloaters.push({ x: target.x, y: target.y, text: (pilotTurret > 0 ? hitQualityLabel + ' ' : '') + Math.round(pilotTotal), color: hitQualityLabel === 'WRECKS' ? '#fbbf24' : '#34d399', life: 1.05, dy: 0 });
+				} else if (st.pilotFireStatus === 'OUT OF RANGE') {
+					this.liveFloaters.push({ x: target.x, y: target.y, text: 'OUT OF RANGE', color: '#f59e0b', life: 0.85, dy: 0 });
+				} else if (hasTurrets && !this.liveBurnedOut) {
+					this.liveFloaters.push({ x: target.x, y: target.y, text: 'MISS', color: '#94a3b8', life: 0.85, dy: 0 });
+				}
+
+				// 2. Sum Enemy Applied DPS & Neut from ALL surviving ships in the wave
+				const pilotSig = scrammed ? (nav.scrammed_signature_m || 125) : (nav.signature_radius_m || 125);
+				let totalEnemyApplied = 0;
+				let totalNeutGJs = 0;
+				let weightedProf = { em: 0, thermal: 0, kinetic: 0, explosive: 0 };
+				for (const en of st.enemies) {
+					if (!en.alive) continue;
+					const edx = en.x - p.x;
+					const edy = en.y - p.y;
+					const edM = Math.max(500, Math.hypot(edx, edy));
+					const eux = edx / edM, euy = edy / edM;
+					const rvx = en.vx - p.vx, rvy = en.vy - p.vy;
+					const rad = rvx * eux + rvy * euy;
+					const eAng = Math.hypot(rvx - rad * eux, rvy - rad * euy) / edM;
+					const eHitP = this.ccpTurretHitChance(edM / 1000, en.optKM, en.fallKM, en.tracking, eAng, pilotSig);
+					const eApp = en.dps * this.ccpTurretAvgDamageMult(eHitP);
+					totalEnemyApplied += eApp;
+					if (en.neutGJs > 0 && edM <= 24000) totalNeutGJs += en.neutGJs;
+					const dp = en.dmgProfile || { em: 0.25, thermal: 0.25, kinetic: 0.25, explosive: 0.25 };
+					weightedProf.em += (dp.em || 0) * eApp;
+					weightedProf.thermal += (dp.thermal || 0) * eApp;
+					weightedProf.kinetic += (dp.kinetic || 0) * eApp;
+					weightedProf.explosive += (dp.explosive || 0) * eApp;
+					if (eApp > 4) {
+						this.liveBeams.push({ x1: en.x, y1: en.y, x2: p.x, y2: p.y, color: '#fb7185', life: 0.38, maxLife: 0.38 });
+					}
+				}
+				st.enemyAppliedDPS = Math.round(totalEnemyApplied * 10) / 10;
+				if (totalEnemyApplied > 5) {
+					this.liveFloaters.push({ x: p.x, y: p.y, text: '-' + Math.round(totalEnemyApplied), color: '#fb7185', life: 0.95, dy: 0 });
+				}
+				if (totalEnemyApplied > 0) {
+					weightedProf.em /= totalEnemyApplied;
+					weightedProf.thermal /= totalEnemyApplied;
+					weightedProf.kinetic /= totalEnemyApplied;
+					weightedProf.explosive /= totalEnemyApplied;
+				} else {
+					weightedProf = target.dmgProfile;
+				}
+
+				// 3. Per-Module Capacitor & Charge Simulation (with EVE Auto-Stop when Cap or Charges run out)
+				const liveMods = st.modules || [];
+				// 3a. Active Capacitor Boosters inject cap on cycle completion (or immediately if cap < 60%)
+				for (const m of liveMods) {
+					if (m.category !== 'cap_booster' || !m.active) continue;
+					m.cycleAccum = (m.cycleAccum || 0) + 1;
+					const cyc = Math.max(1, m.cycle_sec || 12);
+					if (m.cycleAccum >= cyc || (m.cycleAccum === 1 && p.cap < p.maxCap * 0.60)) {
+						if (m.charges > 0) {
+							const inj = m.cap_inject_gj || 400;
+							p.cap = Math.min(p.maxCap, p.cap + inj);
+							m.charges -= 1;
+							m.cycleAccum = 0;
+							this.liveFloaters.push({ x: p.x, y: p.y, text: '+' + Math.round(inj) + ' GJ', color: '#fde047', life: 1.0, dy: -4 });
+						}
+						if (m.charges <= 0) {
+							m.active = false;
+							m.stopReason = 'EMPTY';
+							this.liveFloaters.push({ x: p.x, y: p.y, text: 'CAP BOOSTER EMPTY!', color: '#f59e0b', life: 1.3, dy: -8 });
+						}
+					}
+				}
+
+				// 3b. Sum exact capacitor drain from currently active modules + firing cap-using weapons + enemy Neuts
+				const capFrac = Math.max(0.01, Math.min(1.0, p.cap / p.maxCap));
+				const capRegen = 4.0 * (cap.peak_recharge_gjs || 15) * Math.sqrt(capFrac) * (1 - Math.sqrt(capFrac));
+				let liveDrain = 0;
+				for (const m of liveMods) {
+					if (m.active && (m.cap_drain_gjs || 0) > 0) {
+						liveDrain += m.cap_drain_gjs;
+					}
+				}
+				if (weaponsNeedCap && !weaponsCappedOut && !outOfLock && !this.liveBurnedOut) {
+					liveDrain += (cap.weapon_drain_gjs || 0);
+				}
+				if (this.duelEnemyNeut && distKM <= 24 && totalNeutGJs === 0) totalNeutGJs = 16;
+				liveDrain += totalNeutGJs;
+				p.cap = Math.min(p.maxCap, Math.max(0, p.cap + capRegen - liveDrain));
+
+				// 3c. Auto-stop modules whose charges ran out (ASB/AAR) or whose capacitor requirement cannot be met
+				let anyCapAutoStopped = false;
+				for (const m of liveMods) {
+					if (!m.active) continue;
+					if (m.uses_charges && m.category !== 'cap_booster') {
+						m.cycleAccum = (m.cycleAccum || 0) + 1;
+						const cyc = Math.max(1, m.cycle_sec || 5);
+						if (m.cycleAccum >= cyc) {
+							m.cycleAccum -= cyc;
+							m.charges = Math.max(0, (m.charges || 0) - 1);
+							if (m.charges <= 0) {
+								m.active = false;
+								m.stopReason = 'EMPTY';
+								this.liveFloaters.push({ x: p.x, y: p.y, text: 'CHARGES EMPTY!', color: '#f59e0b', life: 1.3, dy: -6 });
+								continue;
+							}
+						}
+					}
+					if ((m.cap_need_gj || 0) > 0 || (m.cap_drain_gjs || 0) > 0) {
+						const minRequired = Math.max(m.cap_need_gj || 0, p.maxCap * 0.03);
+						if (p.cap < minRequired) {
+							m.active = false;
+							m.stopReason = 'CAP';
+							anyCapAutoStopped = true;
+						}
+					}
+				}
+				st.cappedOut = p.cap <= p.maxCap * 0.04;
+				if (anyCapAutoStopped) {
+					this.liveFloaters.push({ x: p.x, y: p.y, text: 'CAP EMPTY — MODULES STOPPED!', color: '#fb7185', life: 1.4, dy: -10 });
+				}
+
+				// 4. Pilot 3-Layer Tank (Shield -> Armor -> Hull) using LIVE active reppers & LIVE active hardeners
+				if (p.maxShield > 0 && p.shield > 0) {
+					const sf = Math.max(0.01, Math.min(1.0, p.shield / p.maxShield));
+					p.shield = Math.min(p.maxShield, p.shield + 4.0 * (s.passive_shield_peak_hps || 0) * Math.sqrt(sf) * (1 - Math.sqrt(sf)));
+				}
+				let liveShieldRep = 0;
+				let liveArmorRep = 0;
+				for (const m of liveMods) {
+					if (!m.active) continue;
+					if (m.category === 'shield_rep') liveShieldRep += (m.shield_rep_hps || 0);
+					if (m.category === 'armor_rep') liveArmorRep += (m.armor_rep_hps || 0);
+				}
+				if (liveShieldRep > 0 && p.maxShield > 0) p.shield = Math.min(p.maxShield, p.shield + liveShieldRep);
+				if (liveArmorRep > 0 && p.maxArmor > 0 && p.armor < p.maxArmor) p.armor = Math.min(p.maxArmor, p.armor + liveArmorRep);
+
+				const liveShieldRes = this.computeLiveResists(s.base_shield_resists || (s.shield && s.shield.resists), liveMods, 'shield_hardener', 'shield_res_bon');
+				const liveArmorRes = this.computeLiveResists(s.base_armor_resists || (s.armor && s.armor.resists), liveMods, 'armor_hardener', 'armor_res_bon');
+				const sM = this.liveLayerDmgMult({ resists: liveShieldRes }, weightedProf);
+				const aM = this.liveLayerDmgMult({ resists: liveArmorRes }, weightedProf);
+				const hM = this.liveLayerDmgMult(s.structure, weightedProf);
+				let rem = totalEnemyApplied;
+				if (p.shield > 0 && rem > 0) {
+					const d = rem * sM;
+					if (d <= p.shield) { p.shield -= d; rem = 0; } else { rem -= p.shield / sM; p.shield = 0; }
+				}
+				if (p.armor > 0 && rem > 0) {
+					const d = rem * aM;
+					if (d <= p.armor) { p.armor -= d; rem = 0; } else { rem -= p.armor / aM; p.armor = 0; }
+				}
+				if (rem > 0) p.hull = Math.max(0, p.hull - rem * hM);
+
+				// 5. Primary Target HP update & Multi-Wave Progression
+				target.hp = Math.min(target.maxHP, Math.max(0, target.hp + (target.activeTank || 0) - pilotTotal));
+				if (target.hp <= 0) {
+					target.alive = false;
+					this.liveFloaters.push({ x: target.x, y: target.y, text: 'DESTROYED!', color: '#fbbf24', life: 1.4, dy: -8 });
+					const nextAlive = st.enemies.find((en) => en.alive);
+					if (nextAlive) {
+						st.targetId = nextAlive.id;
+						st.enemy = nextAlive;
+					} else if (st.waveQueue && st.waveQueue.length > 0) {
+						// Spawn next sequential wave!
+						const nextSpecs = st.waveQueue.shift();
+						st.waveNum += 1;
+						st.enemies = this.spawnWaveEnemies(nextSpecs, st.waveNum);
+						st.targetId = st.enemies[0].id;
+						st.enemy = st.enemies[0];
+						this.liveBannerText = '⚡ WAVE ' + st.waveNum + ' / ' + st.totalWaves + ' INCOMING!';
+						this.liveBannerLife = 2.4;
+					} else {
+						this.liveFinished = true;
+						this.liveOutcome = 'VICTORY';
+						this.pauseLiveArena();
+					}
+				}
+				if (p.hull <= 0) {
+					this.liveFinished = true;
+					this.liveOutcome = 'DEFEAT';
+					this.pauseLiveArena();
+				}
+			},
+
+			drawLiveArenaCanvas() {
+				const canvas = this.$refs.liveArenaCanvas;
+				const st = this.liveState;
+				if (!canvas || !st) return;
+				const dpr = window.devicePixelRatio || 1;
+				const w = canvas.clientWidth || 560;
+				const h = canvas.clientHeight || 340;
+				if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+					canvas.width = Math.floor(w * dpr);
+					canvas.height = Math.floor(h * dpr);
+				}
+				const ctx = canvas.getContext('2d');
+				ctx.save();
+				ctx.scale(dpr, dpr);
+				ctx.clearRect(0, 0, w, h);
+
+				const cx = w / 2;
+				const cy = h / 2;
+				let maxCoordM = Math.max(16000, Math.hypot(st.pilot.x, st.pilot.y) * 1.45);
+				for (const en of (st.enemies || [])) {
+					if (en.alive) maxCoordM = Math.max(maxCoordM, Math.hypot(en.x, en.y) * 1.45);
+				}
+				const pxPerM = (Math.min(w, h) * 0.44) / maxCoordM;
+				st.lastPxPerM = pxPerM;
+				const toX = (m) => cx + m * pxPerM;
+				const toY = (m) => cy + m * pxPerM;
+
+				// Deep space tactical grid
+				ctx.strokeStyle = 'rgba(139, 92, 246, 0.13)';
+				ctx.lineWidth = 1;
+				for (const rKM of [10, 20, 30, 45]) {
+					const rPx = rKM * 1000 * pxPerM;
+					if (rPx < Math.max(w, h) * 0.7) {
+						ctx.beginPath();
+						ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
+						ctx.stroke();
+					}
+				}
+
+				const px = toX(st.pilot.x), py = toY(st.pilot.y);
+				const optKM = (this.sim && this.sim.offense && this.sim.offense.optimal_range_km) || 0;
+				if (optKM > 0) {
+					ctx.save();
+					ctx.strokeStyle = 'rgba(52, 211, 153, 0.25)';
+					ctx.setLineDash([4, 4]);
+					ctx.lineWidth = 1.2;
+					ctx.beginPath();
+					ctx.arc(px, py, optKM * 1000 * pxPerM, 0, Math.PI * 2);
+					ctx.stroke();
+					ctx.restore();
+				}
+
+				// Trails
+				const drawTrail = (pts, color) => {
+					if (!pts || pts.length < 2) return;
+					ctx.save();
+					ctx.strokeStyle = color;
+					ctx.lineWidth = 1.5;
+					ctx.beginPath();
+					pts.forEach((pt, idx) => {
+						const tx = toX(pt.x), ty = toY(pt.y);
+						if (idx === 0) ctx.moveTo(tx, ty); else ctx.lineTo(tx, ty);
+					});
+					ctx.stroke();
+					ctx.restore();
+				};
+				drawTrail(this.liveTrailPilot, 'rgba(56, 189, 248, 0.42)');
+				for (const en of (st.enemies || [])) {
+					if (en.alive) drawTrail(en.trail, 'rgba(244, 63, 94, 0.30)');
+				}
+
+				// Range line to locked primary target
+				const target = this.getLivePrimaryEnemy();
+				if (target && target.alive) {
+					const tx = toX(target.x), ty = toY(target.y);
+					ctx.save();
+					ctx.strokeStyle = 'rgba(251, 191, 36, 0.40)';
+					ctx.setLineDash([3, 4]);
+					ctx.beginPath();
+					ctx.moveTo(px, py); ctx.lineTo(tx, ty);
+					ctx.stroke();
+					ctx.restore();
+					ctx.fillStyle = 'rgba(251, 191, 36, 0.92)';
+					ctx.font = 'bold 10px monospace';
+					ctx.textAlign = 'center';
+					ctx.fillText(st.distKM + ' km', (px + tx) / 2, (py + ty) / 2 - 6);
+				}
+
+				// Weapon beams / missile tracers
+				for (const b of this.liveBeams) {
+					const alpha = Math.max(0, b.life / b.maxLife);
+					ctx.save();
+					ctx.globalAlpha = alpha;
+					ctx.strokeStyle = b.color;
+					ctx.lineWidth = 2.2;
+					ctx.beginPath();
+					ctx.moveTo(toX(b.x1), toY(b.y1));
+					ctx.lineTo(toX(b.x2), toY(b.y2));
+					ctx.stroke();
+					ctx.restore();
+				}
+
+				// Ship chevron helper
+				const drawShip = (x, y, heading, fill, glow, label, isLocked, hpFrac) => {
+					if (isLocked) {
+						// Crisp EVE gold target-lock reticle brackets
+						ctx.save();
+						ctx.strokeStyle = '#fbbf24';
+						ctx.lineWidth = 1.6;
+						ctx.setLineDash([5, 3]);
+						ctx.beginPath();
+						ctx.arc(x, y, 16, 0, Math.PI * 2);
+						ctx.stroke();
+						ctx.restore();
+					}
+					ctx.save();
+					ctx.translate(x, y);
+					ctx.rotate(heading);
+					ctx.shadowColor = glow;
+					ctx.shadowBlur = 11;
+					ctx.fillStyle = fill;
+					ctx.beginPath();
+					ctx.moveTo(10, 0); ctx.lineTo(-7, -6); ctx.lineTo(-4, 0); ctx.lineTo(-7, 6);
+					ctx.closePath();
+					ctx.fill();
+					ctx.restore();
+
+					// Mini HP bar above enemy ships
+					if (hpFrac !== null) {
+						ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+						ctx.fillRect(x - 16, y - 22, 32, 3.5);
+						ctx.fillStyle = isLocked ? '#fbbf24' : '#fb7185';
+						ctx.fillRect(x - 16, y - 22, 32 * Math.max(0, Math.min(1, hpFrac)), 3.5);
+					}
+
+					ctx.fillStyle = isLocked ? '#fde68a' : '#e2e8f0';
+					ctx.font = 'bold 9.5px monospace';
+					ctx.textAlign = 'left';
+					ctx.fillText(label, x + 13, y - 6);
+				};
+
+				drawShip(px, py, st.pilot.heading, '#38bdf8', 'rgba(56,189,248,0.8)', 'YOU', false, null);
+				for (const en of (st.enemies || [])) {
+					if (!en.alive) continue;
+					drawShip(
+						toX(en.x), toY(en.y), en.heading,
+						en.id === st.targetId ? '#f43f5e' : '#fb7185',
+						'rgba(244,63,94,0.8)',
+						en.name,
+						en.id === st.targetId,
+						en.hp / Math.max(1, en.maxHP)
+					);
+				}
+
+				// Floating combat text
+				for (const f of this.liveFloaters) {
+					ctx.save();
+					ctx.globalAlpha = Math.min(1, f.life);
+					ctx.fillStyle = f.color;
+					ctx.font = 'bold 11px monospace';
+					ctx.textAlign = 'center';
+					ctx.fillText(f.text, toX(f.x), toY(f.y) - 18 + f.dy);
+					ctx.restore();
+				}
+
+				// Wave Transition Flash Banner
+				if (this.liveBannerLife > 0 && this.liveBannerText) {
+					ctx.save();
+					ctx.globalAlpha = Math.min(1, this.liveBannerLife);
+					ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+					ctx.fillRect(0, 14, w, 32);
+					ctx.fillStyle = '#fbbf24';
+					ctx.font = 'bold 13px monospace';
+					ctx.textAlign = 'center';
+					ctx.fillText(this.liveBannerText, w / 2, 35);
+					ctx.restore();
+				}
+
+				// Victory / Defeat overlay banner
+				if (this.liveFinished) {
+					ctx.fillStyle = 'rgba(9, 13, 28, 0.75)';
+					ctx.fillRect(0, h / 2 - 30, w, 60);
+					ctx.fillStyle = this.liveOutcome === 'VICTORY' ? '#34d399' : '#fb7185';
+					ctx.font = 'bold 17px monospace';
+					ctx.textAlign = 'center';
+					const winLabel = this.liveMode === 'wave'
+						? ('SITE CLEARED IN ' + this.liveElapsedSec + 's!' + (st.bountyISK > 0 ? (' (+' + this.formatISK(st.bountyISK) + ')') : ''))
+						: ('TARGET DESTROYED IN ' + this.liveElapsedSec + 's!');
+					ctx.fillText(
+						this.liveOutcome === 'VICTORY' ? winLabel : ('SHIP DESTROYED AT ' + this.liveElapsedSec + 's'),
+						w / 2,
+						h / 2 + 6
+					);
+				}
+
+				ctx.restore();
 			},
 
 			duelScrubPoint() {

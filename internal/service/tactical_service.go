@@ -34,8 +34,17 @@ type TacticalViewData struct {
 	ActiveHub     domain.TradeHub                `json:"active_hub"`
 	Factions      []domain.PvEFactionPreset      `json:"factions"`
 	DuelOpponents []domain.DuelOpponentPreset    `json:"duel_opponents"`
+	WaveScenarios []domain.WaveScenarioPreset    `json:"wave_scenarios"`
+	PVESites      []domain.PVESiteRecord         `json:"pve_sites"`
 	Presets       []TacticalPresetSummary        `json:"presets"`
 	SavedFittings []domain.TacticalFittingRecord `json:"saved_fittings"`
+}
+
+// PVESiteRepository is an optional TacticalRepository extension for user-saved custom multi-wave PvE sites.
+type PVESiteRepository interface {
+	ListCustomPVESites(ctx context.Context, userID int64, limit int) ([]domain.PVESiteRecord, error)
+	SaveCustomPVESite(ctx context.Context, rec *domain.PVESiteRecord) (*domain.PVESiteRecord, error)
+	DeleteCustomPVESite(ctx context.Context, id, userID int64) error
 }
 
 // BuiltInTacticalPresets returns curated starter doctrines ready to fly & explore on the Orbital Fitting Wheel.
@@ -191,12 +200,14 @@ func BuiltInTacticalPresets() []TacticalPresetSummary {
 func (s *CopilotService) GetTacticalViewData(ctx context.Context) *TacticalViewData {
 	mode := s.GetModeInfo(ctx)
 	hub := s.ActiveCatalogHub(ctx)
-	var saved []domain.TacticalFittingRecord
+	var (
+		saved []domain.TacticalFittingRecord
+		uid   int64
+	)
+	if mode.CurrentUser != nil {
+		uid = mode.CurrentUser.ID
+	}
 	if s.tacticalRepo != nil {
-		var uid int64
-		if mode.CurrentUser != nil {
-			uid = mode.CurrentUser.ID
-		}
 		if list, err := s.tacticalRepo.ListFittings(ctx, uid, 40); err == nil {
 			saved = list
 		}
@@ -206,9 +217,119 @@ func (s *CopilotService) GetTacticalViewData(ctx context.Context) *TacticalViewD
 		ActiveHub:     hub,
 		Factions:      domain.BuiltInPvEFactions(),
 		DuelOpponents: domain.BuiltInDuelOpponents(),
+		WaveScenarios: domain.BuiltInWaveScenarios(),
+		PVESites:      s.ListTacticalPVESites(ctx, uid),
 		Presets:       BuiltInTacticalPresets(),
 		SavedFittings: saved,
 	}
+}
+
+// ListTacticalPVESites returns the curated built-in multi-wave PvE sites followed by the user's saved custom sites.
+func (s *CopilotService) ListTacticalPVESites(ctx context.Context, userID int64) []domain.PVESiteRecord {
+	if userID <= 0 {
+		if m := s.GetModeInfo(ctx); m.CurrentUser != nil {
+			userID = m.CurrentUser.ID
+		}
+	}
+	out := domain.BuiltInCuratedPVESites()
+	if repo, ok := s.tacticalRepo.(PVESiteRepository); ok && repo != nil && userID > 0 {
+		if custom, err := repo.ListCustomPVESites(ctx, userID, 50); err == nil {
+			out = append(out, custom...)
+		}
+	}
+	return out
+}
+
+// SaveTacticalPVESite persists a user's custom multi-wave PvE site into PostgreSQL.
+func (s *CopilotService) SaveTacticalPVESite(ctx context.Context, rec domain.PVESiteRecord) (*domain.PVESiteRecord, error) {
+	var userID int64
+	if m := s.GetModeInfo(ctx); m.CurrentUser != nil {
+		userID = m.CurrentUser.ID
+	}
+	if userID <= 0 {
+		return nil, fmt.Errorf("sign in to save custom PvE sites")
+	}
+	rec.Name = strings.TrimSpace(rec.Name)
+	if rec.Name == "" {
+		return nil, fmt.Errorf("site name is required")
+	}
+	if len(rec.Waves) == 0 {
+		return nil, fmt.Errorf("at least one wave with NPCs is required")
+	}
+	rec.UserID = userID
+	repo, ok := s.tacticalRepo.(PVESiteRepository)
+	if !ok || repo == nil {
+		return nil, fmt.Errorf("PvE site storage unavailable")
+	}
+	return repo.SaveCustomPVESite(ctx, &rec)
+}
+
+// DeleteTacticalPVESite removes a user-owned custom PvE site from PostgreSQL.
+func (s *CopilotService) DeleteTacticalPVESite(ctx context.Context, id int64) error {
+	var userID int64
+	if m := s.GetModeInfo(ctx); m.CurrentUser != nil {
+		userID = m.CurrentUser.ID
+	}
+	repo, ok := s.tacticalRepo.(PVESiteRepository)
+	if !ok || repo == nil {
+		return fmt.Errorf("PvE site storage unavailable")
+	}
+	return repo.DeleteCustomPVESite(ctx, id, userID)
+}
+
+// TacticalNPCSearcher is an optional SDE store interface for searching imported CCP combat NPC entities.
+type TacticalNPCSearcher interface {
+	SearchTacticalNPCs(ctx context.Context, faction, query string, limit int) ([]domain.SDEType, error)
+}
+
+// SearchTacticalNPCs queries local imported CCP SDE NPC Entities (0 ESI calls) and merges with curated
+// official CCP NPC TypeIDs so Sansha, Guristas, Serpentis, Angel, Blood Raiders, and Triglavian NPCs
+// are always searchable even before re-importing the SDE ZIP.
+func (s *CopilotService) SearchTacticalNPCs(ctx context.Context, faction, query string, limit int) []domain.NPCCatalogItem {
+	if limit <= 0 || limit > 80 {
+		limit = 36
+	}
+	seen := make(map[int32]bool, limit)
+	out := make([]domain.NPCCatalogItem, 0, limit)
+
+	if searcher, ok := s.sde.(TacticalNPCSearcher); ok && searcher != nil {
+		if rows, err := searcher.SearchTacticalNPCs(ctx, faction, query, limit); err == nil {
+			for _, r := range rows {
+				if seen[r.TypeID] {
+					continue
+				}
+				seen[r.TypeID] = true
+				cls, fac := domain.InferNPCClassAndFaction(r.Name, r.GroupName)
+				out = append(out, domain.NPCCatalogItem{
+					TypeID:    r.TypeID,
+					Name:      r.Name,
+					GroupName: r.GroupName,
+					Faction:   fac,
+					Class:     cls,
+				})
+			}
+		}
+	}
+
+	facLow := strings.ToLower(strings.TrimSpace(faction))
+	qLow := strings.ToLower(strings.TrimSpace(query))
+	for _, item := range domain.BuiltInSDECombatNPCs() {
+		if len(out) >= limit {
+			break
+		}
+		if seen[item.TypeID] {
+			continue
+		}
+		if facLow != "" && facLow != "all" && !strings.Contains(strings.ToLower(item.Faction), facLow) {
+			continue
+		}
+		if qLow != "" && !strings.Contains(strings.ToLower(item.Name), qLow) && !strings.Contains(strings.ToLower(item.GroupName), qLow) && !strings.Contains(strings.ToLower(item.Faction), qLow) {
+			continue
+		}
+		seen[item.TypeID] = true
+		out = append(out, item)
+	}
+	return out
 }
 
 // SearchTacticalShips queries local SDE ship hulls (0 ESI calls) with built-in popular fallback.
@@ -315,7 +436,13 @@ func (s *CopilotService) SearchTacticalModules(ctx context.Context, slotKind, qu
 			{TypeID: 12779, Name: "Barrage M", GroupName: "Advanced Autocannon Ammo"},
 		},
 	}
-	list := curated[strings.ToLower(strings.TrimSpace(slotKind))]
+	slotBase := strings.ToLower(strings.TrimSpace(slotKind))
+	subFilter := ""
+	if parts := strings.SplitN(slotBase, ":", 2); len(parts) == 2 {
+		slotBase = strings.TrimSpace(parts[0])
+		subFilter = strings.TrimSpace(parts[1])
+	}
+	list := curated[slotBase]
 	if len(list) == 0 {
 		for _, v := range curated {
 			list = append(list, v...)
@@ -326,6 +453,20 @@ func (s *CopilotService) SearchTacticalModules(ctx context.Context, slotKind, qu
 	for _, it := range list {
 		if q != "" && !strings.Contains(strings.ToLower(it.Name), q) && !strings.Contains(strings.ToLower(it.GroupName), q) {
 			continue
+		}
+		if slotBase == "charge" && subFilter != "" {
+			gl := strings.ToLower(it.GroupName)
+			if subFilter == "laser" && !strings.Contains(gl, "crystal") {
+				continue
+			} else if subFilter == "missile" && !strings.Contains(gl, "missile") {
+				continue
+			} else if subFilter == "hybrid" && !strings.Contains(gl, "hybrid") && !strings.Contains(gl, "blaster") && !strings.Contains(gl, "railgun") {
+				continue
+			} else if subFilter == "projectile" && !strings.Contains(gl, "projectile") && !strings.Contains(gl, "autocannon") && !strings.Contains(gl, "artillery") {
+				continue
+			} else if subFilter == "cap" && !strings.Contains(gl, "capacitor booster") {
+				continue
+			}
 		}
 		out = append(out, it)
 	}
@@ -467,14 +608,29 @@ func (s *CopilotService) SimulateTacticalFit(ctx context.Context, fit domain.Shi
 			}
 		}
 	}
-	for i := range fit.Drones {
-		if sp := specs[fit.Drones[i].TypeID]; sp != nil {
-			if fit.Drones[i].Name == "" {
-				fit.Drones[i].Name = sp.Name
+	// Hydrate drones & automatically move any non-drone cargo items (e.g. from legacy saved fits or EFT)
+	// out of fit.Drones into fit.Cargo using CCP Dogma attribute 1272 (droneBandwidthUsed) + GroupName.
+	cleanDrones := make([]domain.FitDroneEntry, 0, len(fit.Drones))
+	for _, dr := range fit.Drones {
+		sp := specs[dr.TypeID]
+		if sp != nil {
+			if dr.Name == "" {
+				dr.Name = sp.Name
 			}
-			fit.Drones[i].UnitPriceISK = sp.LiveSellPrice
+			dr.UnitPriceISK = sp.LiveSellPrice
+			isRealDrone := sp.Attributes[1272] > 0 || isImportedDroneItem(domain.SDEType{GroupName: sp.GroupName}, true, dr.Name)
+			if !isRealDrone {
+				fit.Cargo = append(fit.Cargo, domain.FitCargoEntry{
+					TypeID:   dr.TypeID,
+					Name:     dr.Name,
+					Quantity: dr.Quantity,
+				})
+				continue
+			}
 		}
+		cleanDrones = append(cleanDrones, dr)
 	}
+	fit.Drones = cleanDrones
 
 	// Optional Live EVE SSO Pilot Skills (cached in esi_cache)
 	var (
@@ -497,7 +653,24 @@ func (s *CopilotService) SimulateTacticalFit(ctx context.Context, fit domain.Shi
 		sim.PilotSkillsActive = true
 		sim.PilotTotalSP = totalSP
 	}
+	if len(sim.MissingSkills) > 0 {
+		var catalog map[int32]domain.SDESkill
+		if skillRepo, ok := s.sde.(domain.SDESkillRepository); ok && skillRepo != nil {
+			if m, err := skillRepo.GetSDESkillsMap(ctx); err == nil {
+				catalog = m
+			}
+		}
+		sim.MissingTotalSP, sim.MissingTrainText = domain.EnrichMissingSkills(sim.MissingSkills, catalog)
+	}
 	return sim, nil
+}
+
+// SearchTacticalSkills returns published EVE Online skills with Dogma rank, attributes, and modifiers from PostgreSQL SDE.
+func (s *CopilotService) SearchTacticalSkills(ctx context.Context, query, group string, limit int) ([]domain.SDESkill, error) {
+	if skillRepo, ok := s.sde.(domain.SDESkillRepository); ok && skillRepo != nil {
+		return skillRepo.ListSDESkills(ctx, query, group, limit)
+	}
+	return []domain.SDESkill{}, nil
 }
 
 // TacticalFitComparison holds concurrent side-by-side simulation results for two ShipFits.
@@ -622,18 +795,79 @@ func (s *CopilotService) ImportTacticalEFT(ctx context.Context, rawEFT string, s
 	appendRack(domain.SlotLow, parsed.Low)
 	appendRack(domain.SlotRig, parsed.Rig)
 
+	// Classify section 4+ "Name xQty" items accurately using CCP SDE metadata:
+	// real EVE Drones -> fit.Drones (Drone Bay); Ammo/Paste/Boosters/Scripts/MTU -> fit.Cargo (Cargo Hold).
+	qtyIDs := make([]int32, 0, len(parsed.Drones))
 	for _, d := range parsed.Drones {
 		if tid := resolved[d.Name]; tid > 0 {
+			qtyIDs = append(qtyIDs, tid)
+		}
+	}
+	var qtyMeta map[int32]domain.SDEType
+	if len(qtyIDs) > 0 && s.sde != nil {
+		if metaRepo, ok := s.sde.(domain.SDEReprocessRepository); ok && metaRepo != nil {
+			if m, err := metaRepo.GetTypeMetaByIDs(ctx, qtyIDs); err == nil {
+				qtyMeta = m
+			}
+		}
+	}
+	for _, d := range parsed.Drones {
+		tid := resolved[d.Name]
+		if tid <= 0 {
+			continue
+		}
+		meta, hasMeta := qtyMeta[tid]
+		if isImportedDroneItem(meta, hasMeta, d.Name) {
 			fit.Drones = append(fit.Drones, domain.FitDroneEntry{
 				TypeID:   tid,
 				Name:     d.Name,
 				Quantity: d.Quantity,
 				Active:   true,
 			})
+		} else {
+			fit.Cargo = append(fit.Cargo, domain.FitCargoEntry{
+				TypeID:   tid,
+				Name:     d.Name,
+				Quantity: d.Quantity,
+			})
 		}
 	}
 
 	return s.SimulateTacticalFit(ctx, fit)
+}
+
+func isImportedDroneItem(meta domain.SDEType, hasMeta bool, name string) bool {
+	if hasMeta {
+		if strings.EqualFold(strings.TrimSpace(meta.Category), "Drones") {
+			return true
+		}
+		gl := strings.ToLower(meta.GroupName)
+		if strings.Contains(gl, "drone") &&
+			!strings.Contains(gl, "rig") && !strings.Contains(gl, "damage") &&
+			!strings.Contains(gl, "link") && !strings.Contains(gl, "navigation") &&
+			!strings.Contains(gl, "tracking") && !strings.Contains(gl, "bay") &&
+			!strings.Contains(gl, "upgrade") && !strings.Contains(gl, "control") &&
+			!strings.Contains(gl, "blueprint") && !strings.Contains(gl, "skill") {
+			return true
+		}
+		// SDE explicitly classified it as a non-drone category (Charge, Commodity, Module, Deployable, etc.)
+		if strings.TrimSpace(meta.Category) != "" || strings.TrimSpace(meta.GroupName) != "" {
+			return false
+		}
+	}
+	nl := strings.ToLower(name)
+	for _, nonDrone := range []string{
+		"missile", "rocket", "torpedo", "charge", "crystal", "paste", "booster",
+		"script", "filament", "tractor", "depot", "probe", "ammo", "slug",
+		"plasma", "fusion", "emp ", "phased", "antimatter", "scourge", "inferno",
+		"mjolnir", "nova", "barrage", "hail", "void ", "null ", "scorch",
+		"conflagration", "multifrequency", "radio ", "cap ", "nanite", "plex",
+	} {
+		if strings.Contains(nl, nonDrone) {
+			return false
+		}
+	}
+	return true
 }
 
 // SaveTacticalFitting persists a ShipFit into PostgreSQL after computing fresh simulation metrics.
