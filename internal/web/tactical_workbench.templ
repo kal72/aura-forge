@@ -1523,13 +1523,39 @@ templ TacticalPage(data *service.TacticalViewData) {
 
 					<!-- BOTTOM RIBBON: DRONE BAY + HULL BONUSES (TRAITS) + READINESS DIAGNOSTICS -->
 					<div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
-						<!-- Drone Bay Tray -->
-						<div class="tactical-panel rounded-2xl p-3">
-							<div class="flex items-center justify-between mb-2">
-								<div class="text-xs font-bold text-white uppercase tracking-wider">Drone Bay</div>
-								<div class="text-[10.5px] font-mono text-sky-300" x-text="sim ? (sim.navigation.drone_bandwidth_used + '/' + sim.navigation.drone_bandwidth + ' Mbit/s • ' + sim.navigation.drone_bay_used_m3 + '/' + sim.navigation.drone_bay_m3 + ' m³') : '—'"></div>
+						<!-- Drone Bay & Cargo Hold Card (2 Compact Tabs) -->
+						<div x-data="{ bayTab: 'drones' }" class="tactical-panel rounded-2xl p-3">
+							<div class="flex flex-wrap items-center justify-between gap-2 mb-2.5 pb-2 border-b border-slate-700/60">
+								<div class="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/75 p-0.5 text-[10.5px] font-bold uppercase tracking-wider">
+									<button
+										type="button"
+										@click="bayTab = 'drones'"
+										:class="bayTab === 'drones' ? 'bg-sky-600/85 text-white' : 'text-slate-400 hover:text-white'"
+										class="rounded-md px-2.5 py-0.5 cursor-pointer transition"
+										x-text="'Drone Bay (' + ((fit.drones || []).reduce((a, b) => a + (b.quantity || 0), 0)) + ')'"
+									></button>
+									<button
+										type="button"
+										@click="bayTab = 'cargo'"
+										:class="bayTab === 'cargo' ? 'bg-amber-600/85 text-white' : 'text-slate-400 hover:text-white'"
+										class="rounded-md px-2.5 py-0.5 cursor-pointer transition"
+										x-text="'Cargo Hold (' + ((fit.cargo || []).length) + ')'"
+									></button>
+								</div>
+								<div
+									x-show="bayTab === 'drones'"
+									class="text-[10.5px] font-mono text-sky-300"
+									x-text="sim ? (sim.navigation.drone_bandwidth_used + '/' + sim.navigation.drone_bandwidth + ' Mbit/s • ' + sim.navigation.drone_bay_used_m3 + '/' + sim.navigation.drone_bay_m3 + ' m³') : '—'"
+								></div>
+								<div
+									x-show="bayTab === 'cargo'"
+									class="text-[10.5px] font-mono text-amber-300"
+									x-text="sim ? (sim.navigation.cargo_capacity_m3 + ' m³ capacity') : '—'"
+								></div>
 							</div>
-							<div class="flex flex-wrap gap-2">
+
+							<!-- TAB 1: DRONE BAY -->
+							<div x-show="bayTab === 'drones'" class="flex flex-wrap gap-2">
 								<template x-for="(dr, idx) in (fit.drones || [])" :key="dr.type_id + '-' + idx">
 									<div :class="dr.active ? 'border-emerald-400/55 bg-emerald-500/15' : 'border-slate-700 bg-slate-950/60 opacity-65'" class="flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs">
 										<img :src="itemIconURL(dr.type_id)" class="h-6 w-6 rounded"/>
@@ -1547,6 +1573,20 @@ templ TacticalPage(data *service.TacticalViewData) {
 								>
 									+ Add Drones
 								</button>
+							</div>
+
+							<!-- TAB 2: CARGO HOLD -->
+							<div x-show="bayTab === 'cargo'" class="flex flex-wrap gap-1.5">
+								<template x-for="(cg, cidx) in (fit.cargo || [])" :key="'cg-' + cg.type_id + '-' + cidx">
+									<div class="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-slate-950/70 px-2.5 py-1.5 text-xs">
+										<img :src="itemIconURL(cg.type_id)" class="h-5 w-5 rounded"/>
+										<span class="font-medium text-slate-100" x-text="cg.name + ' ×' + cg.quantity"></span>
+										<button type="button" @click="fit.cargo.splice(cidx, 1)" class="ml-1 text-slate-400 hover:text-rose-300 cursor-pointer">×</button>
+									</div>
+								</template>
+								<div x-show="!fit.cargo || fit.cargo.length === 0" class="w-full py-2 text-[11px] text-slate-400">
+									No cargo items in this fit yet. Ammo, Nanite Repair Paste, Cap Boosters, and Scripts from EFT imports appear here automatically.
+								</div>
 							</div>
 						</div>
 

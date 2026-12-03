@@ -608,14 +608,29 @@ func (s *CopilotService) SimulateTacticalFit(ctx context.Context, fit domain.Shi
 			}
 		}
 	}
-	for i := range fit.Drones {
-		if sp := specs[fit.Drones[i].TypeID]; sp != nil {
-			if fit.Drones[i].Name == "" {
-				fit.Drones[i].Name = sp.Name
+	// Hydrate drones & automatically move any non-drone cargo items (e.g. from legacy saved fits or EFT)
+	// out of fit.Drones into fit.Cargo using CCP Dogma attribute 1272 (droneBandwidthUsed) + GroupName.
+	cleanDrones := make([]domain.FitDroneEntry, 0, len(fit.Drones))
+	for _, dr := range fit.Drones {
+		sp := specs[dr.TypeID]
+		if sp != nil {
+			if dr.Name == "" {
+				dr.Name = sp.Name
 			}
-			fit.Drones[i].UnitPriceISK = sp.LiveSellPrice
+			dr.UnitPriceISK = sp.LiveSellPrice
+			isRealDrone := sp.Attributes[1272] > 0 || isImportedDroneItem(domain.SDEType{GroupName: sp.GroupName}, true, dr.Name)
+			if !isRealDrone {
+				fit.Cargo = append(fit.Cargo, domain.FitCargoEntry{
+					TypeID:   dr.TypeID,
+					Name:     dr.Name,
+					Quantity: dr.Quantity,
+				})
+				continue
+			}
 		}
+		cleanDrones = append(cleanDrones, dr)
 	}
+	fit.Drones = cleanDrones
 
 	// Optional Live EVE SSO Pilot Skills (cached in esi_cache)
 	var (
@@ -780,18 +795,79 @@ func (s *CopilotService) ImportTacticalEFT(ctx context.Context, rawEFT string, s
 	appendRack(domain.SlotLow, parsed.Low)
 	appendRack(domain.SlotRig, parsed.Rig)
 
+	// Classify section 4+ "Name xQty" items accurately using CCP SDE metadata:
+	// real EVE Drones -> fit.Drones (Drone Bay); Ammo/Paste/Boosters/Scripts/MTU -> fit.Cargo (Cargo Hold).
+	qtyIDs := make([]int32, 0, len(parsed.Drones))
 	for _, d := range parsed.Drones {
 		if tid := resolved[d.Name]; tid > 0 {
+			qtyIDs = append(qtyIDs, tid)
+		}
+	}
+	var qtyMeta map[int32]domain.SDEType
+	if len(qtyIDs) > 0 && s.sde != nil {
+		if metaRepo, ok := s.sde.(domain.SDEReprocessRepository); ok && metaRepo != nil {
+			if m, err := metaRepo.GetTypeMetaByIDs(ctx, qtyIDs); err == nil {
+				qtyMeta = m
+			}
+		}
+	}
+	for _, d := range parsed.Drones {
+		tid := resolved[d.Name]
+		if tid <= 0 {
+			continue
+		}
+		meta, hasMeta := qtyMeta[tid]
+		if isImportedDroneItem(meta, hasMeta, d.Name) {
 			fit.Drones = append(fit.Drones, domain.FitDroneEntry{
 				TypeID:   tid,
 				Name:     d.Name,
 				Quantity: d.Quantity,
 				Active:   true,
 			})
+		} else {
+			fit.Cargo = append(fit.Cargo, domain.FitCargoEntry{
+				TypeID:   tid,
+				Name:     d.Name,
+				Quantity: d.Quantity,
+			})
 		}
 	}
 
 	return s.SimulateTacticalFit(ctx, fit)
+}
+
+func isImportedDroneItem(meta domain.SDEType, hasMeta bool, name string) bool {
+	if hasMeta {
+		if strings.EqualFold(strings.TrimSpace(meta.Category), "Drones") {
+			return true
+		}
+		gl := strings.ToLower(meta.GroupName)
+		if strings.Contains(gl, "drone") &&
+			!strings.Contains(gl, "rig") && !strings.Contains(gl, "damage") &&
+			!strings.Contains(gl, "link") && !strings.Contains(gl, "navigation") &&
+			!strings.Contains(gl, "tracking") && !strings.Contains(gl, "bay") &&
+			!strings.Contains(gl, "upgrade") && !strings.Contains(gl, "control") &&
+			!strings.Contains(gl, "blueprint") && !strings.Contains(gl, "skill") {
+			return true
+		}
+		// SDE explicitly classified it as a non-drone category (Charge, Commodity, Module, Deployable, etc.)
+		if strings.TrimSpace(meta.Category) != "" || strings.TrimSpace(meta.GroupName) != "" {
+			return false
+		}
+	}
+	nl := strings.ToLower(name)
+	for _, nonDrone := range []string{
+		"missile", "rocket", "torpedo", "charge", "crystal", "paste", "booster",
+		"script", "filament", "tractor", "depot", "probe", "ammo", "slug",
+		"plasma", "fusion", "emp ", "phased", "antimatter", "scourge", "inferno",
+		"mjolnir", "nova", "barrage", "hail", "void ", "null ", "scorch",
+		"conflagration", "multifrequency", "radio ", "cap ", "nanite", "plex",
+	} {
+		if strings.Contains(nl, nonDrone) {
+			return false
+		}
+	}
+	return true
 }
 
 // SaveTacticalFitting persists a ShipFit into PostgreSQL after computing fresh simulation metrics.

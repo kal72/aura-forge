@@ -354,6 +354,7 @@
 						this.fit.faction_theme = data.fit.faction_theme;
 						this.fit.modules = data.fit.modules || [];
 						this.fit.drones = data.fit.drones || [];
+						this.fit.cargo = data.fit.cargo || [];
 					}
 					// Keep 1v1 Duel, PvE Wave, and CONCORD Gank synchronized whenever fit/skills/weather/implants change
 					if (this.activeMode === 'radar') {

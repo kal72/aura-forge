@@ -91,6 +91,13 @@ type FitDroneEntry struct {
 	UnitPriceISK float64 `json:"unit_price_isk,omitempty"`
 }
 
+// FitCargoEntry represents a non-drone stack carried in the ship's cargo hold (ammo, paste, boosters, scripts).
+type FitCargoEntry struct {
+	TypeID   int32  `json:"type_id"`
+	Name     string `json:"name"`
+	Quantity int    `json:"quantity"`
+}
+
 // ShipFit is the canonical representation of a ship fitting in Aura Tactical.
 type ShipFit struct {
 	ID           int64              `json:"id,omitempty"`
@@ -106,6 +113,7 @@ type ShipFit struct {
 	Implants       []string           `json:"implants,omitempty"`        // cpu_3 | pg_3 | cap_5 | dmg_3 | blue_pill | exile
 	Modules        []FitModuleSlot    `json:"modules"`
 	Drones         []FitDroneEntry    `json:"drones"`
+	Cargo          []FitCargoEntry    `json:"cargo,omitempty"`
 }
 
 // TacticalFittingRecord represents a persisted fitting row in PostgreSQL.
@@ -310,6 +318,14 @@ func ExportEFT(fit ShipFit) string {
 			}
 		}
 	}
+	if len(fit.Cargo) > 0 {
+		b.WriteString("\n")
+		for _, c := range fit.Cargo {
+			if c.Name != "" && c.Quantity > 0 {
+				b.WriteString(fmt.Sprintf("%s x%d\n", c.Name, c.Quantity))
+			}
+		}
+	}
 
 	return strings.TrimSpace(b.String()) + "\n"
 }
@@ -338,6 +354,9 @@ func FormatMultibuy(fit ShipFit) string {
 	}
 	for _, d := range fit.Drones {
 		add(d.Name, d.Quantity)
+	}
+	for _, c := range fit.Cargo {
+		add(c.Name, c.Quantity)
 	}
 
 	var b strings.Builder
