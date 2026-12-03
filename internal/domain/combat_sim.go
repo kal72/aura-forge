@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -364,9 +365,12 @@ func ComputeFitSimulationWithSkills(
 	fit.TargetPreset = faction.Key
 
 	skillLevel, gapCapLevel := ResolveSkillProfileLevel(fit.SkillProfile)
+	var liveSkillMap map[int32]int
 	if fit.SkillProfile == SkillProfilePilotLive && len(liveSkills) > 0 {
 		skillLevel = ComputePilotCoreSkillLevel(liveSkills)
+		liveSkillMap = liveSkills
 	}
+	hullTraits := parseShipHullTraitBonuses(shipSpec.Traits, skillLevel, liveSkillMap)
 
 	// Base ship attributes with pilot skill scaling (CPU Management +5%/lvl, Power Grid Management +5%/lvl,
 	// Hull/Shield/Armor Management +5%/lvl, Capacitor Management +5%/lvl, Capacitor Systems Operation -5%/lvl)
@@ -555,17 +559,37 @@ func ComputeFitSimulationWithSkills(
 		}
 
 		// Capacitor drain for active modules (Ancillary Shield Booster with loaded Cap Booster charges drains 0 cap)
+		// Official EVE skill reductions: High Speed Maneuvering (-5%/lvl MWD cap), Fuel Conservation (-10%/lvl AB cap),
+		// Shield Compensation (-2%/lvl Shield Booster cap), Repair Systems (-5%/lvl Armor Rep cycle), Controlled Bursts (-5%/lvl Turret cap).
 		isAncillaryShieldWithCharge := strings.Contains(lowerName, "ancillary shield booster") && mod.ChargeTypeID > 0
+		isMWDMod := strings.Contains(lowerName, "microwarpdrive")
+		isABMod := strings.Contains(lowerName, "afterburner")
+		isShieldBoosterMod := ma[68] > 0 || strings.Contains(lowerName, "shield booster")
+		isArmorRepMod := ma[84] > 0 || strings.Contains(lowerName, "armor repairer")
+		isTurretCapMod := mod.SlotKind == SlotHigh && ma[6] > 0 && !strings.Contains(lowerName, "launcher")
 		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[6] > 0 && ma[73] > 0 && !isAncillaryShieldWithCharge {
 			cycleSec := ma[73] / 1000.0
+			if isArmorRepMod {
+				cycleSec *= math.Max(0.5, 1.0-0.05*skillLevel) // Repair Systems -5%/lvl cycle time
+			}
 			if cycleSec > 0 {
 				capNeedMult := 1.0
 				if loadedCharge != nil && loadedCharge.Attributes[604] > 0 {
 					capNeedMult = loadedCharge.Attributes[604]
 				}
+				switch {
+				case isMWDMod:
+					capNeedMult *= math.Max(0.5, 1.0-0.05*skillLevel) // High Speed Maneuvering -5%/lvl
+				case isABMod:
+					capNeedMult *= math.Max(0.4, 1.0-0.10*skillLevel) // Fuel Conservation -10%/lvl
+				case isShieldBoosterMod:
+					capNeedMult *= math.Max(0.7, 1.0-0.02*skillLevel) // Shield Compensation -2%/lvl
+				case isTurretCapMod:
+					capNeedMult *= math.Max(0.5, 1.0-0.05*skillLevel) * hullTraits.TurretCapMult // Controlled Bursts -5%/lvl + Hull trait
+				}
 				modDrain := (ma[6] * capNeedMult) / cycleSec
 				activeCapDrain += modDrain
-				if strings.Contains(lowerName, "microwarpdrive") || strings.Contains(lowerName, "afterburner") {
+				if isMWDMod || isABMod {
 					propCapDrain += modDrain
 				} else if ma[68] > 0 || ma[84] > 0 {
 					repCapDrain += modDrain
@@ -596,7 +620,6 @@ func ComputeFitSimulationWithSkills(
 		}
 
 		// Signature radius & mass penalties (Shield Extenders / MWD / Plates)
-		isMWDMod := strings.Contains(lowerName, "microwarpdrive")
 		if ma[554] > 0 {
 			sigRadius += ma[554]
 			if isMWDMod && (mod.State == ModuleActive || mod.State == ModuleOverheated) {
@@ -891,18 +914,19 @@ func ComputeFitSimulationWithSkills(
 		}
 
 		// Active Shield Booster (attr 68) & Armor Repairer (attr 84)
+		// Repair Systems (-5%/lvl Armor Rep cycle time) + Ship Hull Boost/Repair traits
 		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[68] > 0 && ma[73] > 0 {
 			cycleSec := ma[73] / 1000.0
-			shieldBoostHPs += (ma[68] * heatMult) / cycleSec
+			shieldBoostHPs += (ma[68] * heatMult * hullTraits.ShieldBoostMult) / cycleSec
 		}
 		if (mod.State == ModuleActive || mod.State == ModuleOverheated) && ma[84] > 0 && ma[73] > 0 {
-			cycleSec := ma[73] / 1000.0
+			cycleSec := (ma[73] / 1000.0) * math.Max(0.5, 1.0-0.05*skillLevel)
 			repAmount := ma[84]
 			// Ancillary Armor Repairer loaded with Nanite Repair Paste heals 3x per cycle
 			if strings.Contains(lowerName, "ancillary armor repairer") && mod.ChargeTypeID > 0 {
 				repAmount *= 3.0
 			}
-			armorRepHPs += (repAmount * heatMult) / cycleSec
+			armorRepHPs += (repAmount * heatMult * hullTraits.ArmorRepMult) / cycleSec
 		}
 
 		// Damage Amplifiers are weapon-type specific in EVE and each group has its OWN stacking penalty chain:
@@ -966,8 +990,8 @@ func ComputeFitSimulationWithSkills(
 					dmgKi += (baseVolley * 0.65) / cycleSec
 					dmgTh += (baseVolley * 0.35) / cycleSec
 				}
-				// Warhead Upgrades: +2% missile damage per level
-				volley := baseVolley * (1.0 + 0.02*skillLevel) * heatMult
+				// Base Missile Size Skill (+5%/lvl) x Warhead Upgrades (+2%/lvl) x Ship Hull Missile Damage trait
+				volley := baseVolley * (1.0 + 0.05*skillLevel) * (1.0 + 0.02*skillLevel) * hullTraits.MissileDmgMult * heatMult
 				alphaVolley += volley
 				missileDPS += volley / cycleSec
 				alphaMissile += volley
@@ -1000,8 +1024,8 @@ func ComputeFitSimulationWithSkills(
 				} else if strings.Contains(lowerName, "torpedo") {
 					rangeKM, expRad, expVel, drf = 30.0, 450.0, 56.0, 0.944
 				}
-				// Missile Bombardment (+10%/lvl flight time) & Missile Projection (+10%/lvl max velocity)
-				rangeKM *= (1.0 + 0.10*skillLevel) * (1.0 + 0.10*skillLevel)
+				// Missile Bombardment (+10%/lvl flight time) & Missile Projection (+10%/lvl max velocity) x Hull trait
+				rangeKM *= (1.0 + 0.10*skillLevel) * (1.0 + 0.10*skillLevel) * hullTraits.MissileRangeMult
 				// Guided Missile Precision (-5%/lvl exp radius) & Target Navigation Prediction (+10%/lvl exp velocity)
 				expRad *= math.Max(0.5, 1.0-0.05*skillLevel)
 				expVel *= 1.0 + 0.10*skillLevel
@@ -1039,8 +1063,8 @@ func ComputeFitSimulationWithSkills(
 					dmgTh += (baseCharge * dmgMult * 0.55) / cycleSec
 					dmgKi += (baseCharge * dmgMult * 0.45) / cycleSec
 				}
-				// Surgical Strike: +3% turret damage per level
-				volley := baseCharge * dmgMult * (1.0 + 0.03*skillLevel) * heatMult
+				// Base Turret Size Skill (+5%/lvl) x Surgical Strike (+3%/lvl) x Ship Hull Turret Damage trait
+				volley := baseCharge * dmgMult * (1.0 + 0.05*skillLevel) * (1.0 + 0.03*skillLevel) * hullTraits.TurretDmgMult * heatMult
 				alphaVolley += volley
 				wDPS := volley / cycleSec
 				turretDPS += wDPS
@@ -1095,11 +1119,11 @@ func ComputeFitSimulationWithSkills(
 				if fallKM > bestFalloffKM {
 					bestFalloffKM = fallKM
 				}
-				// Track cap-consuming turrets (Energy/Hybrid) so Live Sandbox stops them on cap-out
+				// Track cap-consuming turrets (Energy/Hybrid) with Controlled Bursts (-5%/lvl) + Hull trait
 				if ma[6] > 0 && cycleSec > 0 {
-					capNeedMult := 1.0
+					capNeedMult := math.Max(0.5, 1.0-0.05*skillLevel) * hullTraits.TurretCapMult
 					if loadedCharge != nil && loadedCharge.Attributes[604] > 0 {
-						capNeedMult = loadedCharge.Attributes[604]
+						capNeedMult *= loadedCharge.Attributes[604]
 					}
 					weaponCapDrain += (ma[6] * capNeedMult) / cycleSec
 				}
@@ -1122,6 +1146,16 @@ func ComputeFitSimulationWithSkills(
 			capNeed := ma[6]
 			if loadedCharge != nil && loadedCharge.Attributes[604] > 0 {
 				capNeed *= loadedCharge.Attributes[604]
+			}
+			switch {
+			case isMWDMod:
+				capNeed *= math.Max(0.5, 1.0-0.05*skillLevel)
+			case isABMod:
+				capNeed *= math.Max(0.4, 1.0-0.10*skillLevel)
+			case isShieldBoosterMod:
+				capNeed *= math.Max(0.7, 1.0-0.02*skillLevel)
+			case isArmorRepMod:
+				cycSec *= math.Max(0.5, 1.0-0.05*skillLevel)
 			}
 			capDrain := 0.0
 			if capNeed > 0 && cycSec > 0 && !isAncillaryShieldWithCharge {
@@ -1165,7 +1199,7 @@ func ComputeFitSimulationWithSkills(
 			case ma[68] > 0 || strings.Contains(lowerName, "shield booster"):
 				cat = "shield_rep"
 				if ma[68] > 0 && cycSec > 0 {
-					sRepHPs = (ma[68] * heatMult) / cycSec
+					sRepHPs = (ma[68] * heatMult * hullTraits.ShieldBoostMult) / cycSec
 				}
 				if strings.Contains(lowerName, "ancillary shield booster") && isAncillaryShieldWithCharge {
 					usesCharges = true
@@ -1185,7 +1219,7 @@ func ComputeFitSimulationWithSkills(
 					if strings.Contains(lowerName, "ancillary armor repairer") && mod.ChargeTypeID > 0 {
 						repAmt *= 3.0
 					}
-					aRepHPs = (repAmt * heatMult) / cycSec
+					aRepHPs = (repAmt * heatMult * hullTraits.ArmorRepMult) / cycSec
 				}
 				if strings.Contains(lowerName, "ancillary armor repairer") && mod.ChargeTypeID > 0 {
 					usesCharges = true
@@ -1278,15 +1312,16 @@ func ComputeFitSimulationWithSkills(
 	totalCPU := baseCPU * (1.0 + cpuBonusPct/100.0)
 	totalPG := basePG * (1.0 + pgBonusPct/100.0)
 
-	// Shield / Armor hit points (official order): (base + flat extenders/plates) x rig % (stacking penalized) x skill
+	// Shield / Armor hit points (official order): (base + flat extenders/plates) x rig % (stacking penalized) x skill x hull trait
 	// Shield Management +5%/lvl, Hull Upgrades +5%/lvl (armor)
-	shieldHP = (shieldHP + shieldFlatHP) * applyStackedMultipliers(shieldPctMods) * (1.0 + 0.05*skillLevel)
-	armorHP = (armorHP + armorFlatHP) * applyStackedMultipliers(armorPctMods) * (1.0 + 0.05*skillLevel)
+	shieldHP = (shieldHP + shieldFlatHP) * applyStackedMultipliers(shieldPctMods) * (1.0 + 0.05*skillLevel) * hullTraits.ShieldHPMult
+	armorHP = (armorHP + armorFlatHP) * applyStackedMultipliers(armorPctMods) * (1.0 + 0.05*skillLevel) * hullTraits.ArmorHPMult
 
-	// Propulsion: velocity multiplier = 1 + speedFactor% x thrust / final ship mass
+	// Propulsion: velocity multiplier = 1 + speedFactor% x (1 + 5%/lvl Acceleration Control) x thrust / final ship mass
+	accelControlMult := 1.0 + 0.05*skillLevel
 	var scrammedSpeedMods []float64
 	for _, p := range propulsion {
-		bonus := p.speedFactor / 100.0
+		bonus := (p.speedFactor / 100.0) * accelControlMult
 		if p.thrust > 0 && mass > 0 {
 			bonus *= p.thrust / mass
 		}
@@ -1296,8 +1331,16 @@ func ComputeFitSimulationWithSkills(
 		}
 	}
 
-	// Apply official EVE Stacking Penalty to resistances (full + passive-only baseline for Live Sandbox hardener toggle/cap-out)
+	// Apply official EVE Stacking Penalty to resistances + unpenalized Ship Hull resistance traits
 	for i := 0; i < 4; i++ {
+		if hullTraits.ShieldResistBon > 0 {
+			shieldRes[i] *= (1.0 - hullTraits.ShieldResistBon)
+			baseShieldRes[i] *= (1.0 - hullTraits.ShieldResistBon)
+		}
+		if hullTraits.ArmorResistBon > 0 {
+			armorRes[i] *= (1.0 - hullTraits.ArmorResistBon)
+			baseArmorRes[i] *= (1.0 - hullTraits.ArmorResistBon)
+		}
 		shieldRes[i] = applyStackedResistances(shieldRes[i], shieldResistMods[i])
 		armorRes[i] = applyStackedResistances(armorRes[i], armorResistMods[i])
 		baseShieldRes[i] = applyStackedResistances(baseShieldRes[i], passiveShieldResistMods[i])
@@ -1340,12 +1383,14 @@ func ComputeFitSimulationWithSkills(
 		maxVelocity *= 1.50
 	}
 
-	// Apply stacking penalties per weapon-type chain + official Gunnery / Missile skill ROF bonuses
-	// Rapid Fire: -4% turret cycle time per level; Rapid Launch: -3% missile cycle time per level
+	// Apply stacking penalties per weapon-type chain + official Gunnery / Missile skill ROF bonuses + Ship Hull ROF traits
+	// Gunnery (-2%/lvl) x Rapid Firing (-4%/lvl); Missile Launcher Operation (-2%/lvl) x Rapid Launch (-3%/lvl)
 	turretDmgAmp := applyStackedMultipliers(turretDmgMods)
 	missileDmgAmp := applyStackedMultipliers(missileDmgMods)
-	turretRofAmp := applyStackedMultipliers(turretRofMods) / math.Max(0.2, 1.0-0.04*skillLevel)
-	missileRofAmp := applyStackedMultipliers(missileRofMods) / math.Max(0.2, 1.0-0.03*skillLevel)
+	turretCycleSkill := math.Max(0.2, (1.0-0.02*skillLevel)*(1.0-0.04*skillLevel))
+	missileCycleSkill := math.Max(0.2, (1.0-0.02*skillLevel)*(1.0-0.03*skillLevel))
+	turretRofAmp := (applyStackedMultipliers(turretRofMods) / turretCycleSkill) * hullTraits.TurretRofMult
+	missileRofAmp := (applyStackedMultipliers(missileRofMods) / missileCycleSkill) * hullTraits.MissileRofMult
 	if hasImplant("dmg_3") {
 		turretDmgAmp *= 1.03
 		missileDmgAmp *= 1.03
@@ -1355,7 +1400,7 @@ func ComputeFitSimulationWithSkills(
 	alphaVolley = alphaTurret*turretDmgAmp + alphaMissile*missileDmgAmp
 
 	// Apply Stacking Penalty to speed & inertia (and compute Warp Scrambler MWD-off speed/sig)
-	baseVelocity := maxVelocity
+	baseVelocity := maxVelocity * hullTraits.MaxVelocityMult
 	maxVelocity = baseVelocity * applyStackedMultipliers(speedMods)
 	scrammedVelocity := baseVelocity * applyStackedMultipliers(scrammedSpeedMods)
 	scrammedSig := math.Max(15.0, sigRadius-mwdSigBloomM)
@@ -1415,13 +1460,25 @@ func ComputeFitSimulationWithSkills(
 					activeCount = maxByBW
 				}
 			}
-			if activeCount > 5 {
-				activeCount = 5
+			// Official EVE Drones skill limits active drones to 1 per skill level (0..5)
+			maxDronesBySkill := int(math.Floor(skillLevel))
+			if len(liveSkillMap) > 0 {
+				if dl, ok := liveSkillMap[3436]; ok {
+					maxDronesBySkill = dl
+				}
+			}
+			if maxDronesBySkill < 0 {
+				maxDronesBySkill = 0
+			} else if maxDronesBySkill > 5 {
+				maxDronesBySkill = 5
+			}
+			if activeCount > maxDronesBySkill {
+				activeCount = maxDronesBySkill
 			}
 			if activeCount > 0 {
 				droneBWUsed += unitBW * float64(activeCount)
-				// Drone Interfacing: +10% drone damage per level; Drone Damage Amplifiers (own stacking chain)
-				dTotal := unitDPS * float64(activeCount) * (1.0 + 0.10*skillLevel) * applyStackedMultipliers(droneDmgMods)
+				// Drone Interfacing (+10%/lvl) x Ship Hull Drone Damage trait x Drone Damage Amplifiers (own stacking chain)
+				dTotal := unitDPS * float64(activeCount) * (1.0 + 0.10*skillLevel) * hullTraits.DroneDmgMult * applyStackedMultipliers(droneDmgMods)
 				droneDPS += dTotal
 				if droneEMShare+droneExShare+droneKiShare+droneThShare > 0 {
 					dmgEM += dTotal * droneEMShare
@@ -1453,10 +1510,10 @@ func ComputeFitSimulationWithSkills(
 	if armorLayer.RawHP > 0 {
 		armorEffMult = armorLayer.EHP / armorLayer.RawHP
 	}
-	// Passive shield peak regen = 2.5 * ShieldHP / ShieldRechargeTime
-	shieldRechargeSec := attrs[479] / 1000.0
+	// Passive shield peak regen = 2.5 * ShieldHP / (ShieldRechargeTime x Shield Operation -5%/lvl)
+	shieldRechargeSec := (attrs[479] / 1000.0) * math.Max(0.5, 1.0-0.05*skillLevel)
 	if shieldRechargeSec <= 0 {
-		shieldRechargeSec = 625.0
+		shieldRechargeSec = 625.0 * math.Max(0.5, 1.0-0.05*skillLevel)
 	}
 	passiveShieldHPs := (2.5 * shieldHP) / shieldRechargeSec
 	sustainedTankEHPs := (passiveShieldHPs+shieldBoostHPs)*shieldEffMult + armorRepHPs*armorEffMult
@@ -1489,12 +1546,12 @@ func ComputeFitSimulationWithSkills(
 	totalDPS := turretDPS + missileDPS + droneDPS
 	dmgMix := normalizeDamageMix(dmgEM, dmgTh, dmgKi, dmgEx)
 
-	// Apply stacking-penalized Tracking Computer / Enhancer & Missile Guidance bonuses
+	// Apply stacking-penalized Tracking Computer / Enhancer, Missile Guidance & Ship Hull range/tracking traits
 	if bestOptimalKM > 0 {
-		bestOptimalKM *= applyStackedMultipliers(turretOptMods)
+		bestOptimalKM *= applyStackedMultipliers(turretOptMods) * hullTraits.TurretOptMult
 	}
 	if bestFalloffKM > 0 {
-		bestFalloffKM *= applyStackedMultipliers(turretFallMods)
+		bestFalloffKM *= applyStackedMultipliers(turretFallMods) * hullTraits.TurretFallMult
 	}
 	if missileRangeKM > 0 {
 		missileRangeKM *= applyStackedMultipliers(missileRangeMods)
@@ -1506,7 +1563,7 @@ func ComputeFitSimulationWithSkills(
 
 	turretTracking := 0.0
 	if turretTrackingWeight > 0 {
-		turretTracking = (turretTrackingSum / turretTrackingWeight) * applyStackedMultipliers(turretTrackMods)
+		turretTracking = (turretTrackingSum / turretTrackingWeight) * applyStackedMultipliers(turretTrackMods) * hullTraits.TurretTrackMult
 	}
 	missileExpRadius := 0.0
 	missileExpVel := 0.0
@@ -2061,4 +2118,152 @@ func evaluateReadiness(
 		grade = "A"
 	}
 	return grade, findings
+}
+
+// hullTraitModifiers aggregates parsed CCP ship hull per-level skill bonuses and role bonuses.
+type hullTraitModifiers struct {
+	TurretDmgMult    float64
+	TurretRofMult    float64
+	TurretOptMult    float64
+	TurretFallMult   float64
+	TurretTrackMult  float64
+	TurretCapMult    float64
+	MissileDmgMult   float64
+	MissileRofMult   float64
+	MissileRangeMult float64
+	DroneDmgMult     float64
+	ShieldResistBon  float64
+	ArmorResistBon   float64
+	ShieldBoostMult  float64
+	ArmorRepMult     float64
+	ShieldHPMult     float64
+	ArmorHPMult      float64
+	MaxVelocityMult  float64
+}
+
+func defaultHullTraitModifiers() hullTraitModifiers {
+	return hullTraitModifiers{
+		TurretDmgMult:    1.0,
+		TurretRofMult:    1.0,
+		TurretOptMult:    1.0,
+		TurretFallMult:   1.0,
+		TurretTrackMult:  1.0,
+		TurretCapMult:    1.0,
+		MissileDmgMult:   1.0,
+		MissileRofMult:   1.0,
+		MissileRangeMult: 1.0,
+		DroneDmgMult:     1.0,
+		ShieldBoostMult:  1.0,
+		ArmorRepMult:     1.0,
+		ShieldHPMult:     1.0,
+		ArmorHPMult:      1.0,
+		MaxVelocityMult:  1.0,
+	}
+}
+
+func parseTraitPercent(prefix string) (float64, bool) {
+	p := strings.TrimSpace(prefix)
+	if !strings.HasSuffix(p, "%") {
+		return 0, false
+	}
+	p = strings.TrimSuffix(p, "%")
+	p = strings.TrimPrefix(p, "+")
+	v, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v / 100.0, true
+}
+
+func parseShipHullTraitBonuses(traits *ItemTraits, skillLevel float64, liveSkills map[int32]int) hullTraitModifiers {
+	m := defaultHullTraitModifiers()
+	if traits == nil {
+		return m
+	}
+
+	applyBonus := func(b TraitBonus, lvl float64, isRole bool) {
+		if lvl <= 0 {
+			return
+		}
+		pct, ok := parseTraitPercent(b.Prefix)
+		if !ok {
+			return
+		}
+		total := pct * lvl
+		if isRole {
+			if total > 6.0 {
+				total = 6.0
+			}
+		} else {
+			if total > 1.5 {
+				total = 1.5
+			}
+		}
+		t := strings.ToLower(b.Text)
+		// Exclude non-combat / remote / EWAR / overheat-only trait lines to prevent false matches
+		if strings.Contains(t, "remote") || strings.Contains(t, "mining") || strings.Contains(t, "ice ") ||
+			strings.Contains(t, "gas ") || strings.Contains(t, "salvage") || strings.Contains(t, "probe") ||
+			strings.Contains(t, "warp") || strings.Contains(t, "overheat") || strings.Contains(t, "heat damage") ||
+			strings.Contains(t, "stasis") || strings.Contains(t, "ecm") || strings.Contains(t, "dampener") ||
+			strings.Contains(t, "disruptor") || strings.Contains(t, "target painter") || strings.Contains(t, "nosferatu") ||
+			strings.Contains(t, "neutralizer") || strings.Contains(t, "smartbomb") || strings.Contains(t, "bomb") ||
+			strings.Contains(t, "command burst") {
+			return
+		}
+
+		isTurretText := strings.Contains(t, "turret") || strings.Contains(t, "laser") || strings.Contains(t, "hybrid") || strings.Contains(t, "projectile") || strings.Contains(t, "disintegrator")
+		isMissileText := strings.Contains(t, "missile") || strings.Contains(t, "rocket") || strings.Contains(t, "torpedo") || strings.Contains(t, "launcher")
+		isDroneText := strings.Contains(t, "drone") && !strings.Contains(t, "mining")
+
+		switch {
+		case isDroneText && strings.Contains(t, "damage"):
+			m.DroneDmgMult *= (1.0 + total)
+		case isMissileText && strings.Contains(t, "rate of fire"):
+			m.MissileRofMult /= math.Max(0.25, 1.0-math.Min(0.75, total))
+		case isMissileText && strings.Contains(t, "damage"):
+			m.MissileDmgMult *= (1.0 + total)
+		case isMissileText && (strings.Contains(t, "velocity") || strings.Contains(t, "flight time")) && !strings.Contains(t, "explosion"):
+			m.MissileRangeMult *= (1.0 + total)
+		case isTurretText && strings.Contains(t, "rate of fire"):
+			m.TurretRofMult /= math.Max(0.25, 1.0-math.Min(0.75, total))
+		case isTurretText && (strings.Contains(t, "activation cost") || strings.Contains(t, "capacitor need")) && strings.Contains(t, "reduction"):
+			m.TurretCapMult *= math.Max(0.25, 1.0-math.Min(0.75, total))
+		case isTurretText && strings.Contains(t, "damage"):
+			m.TurretDmgMult *= (1.0 + total)
+		case isTurretText && strings.Contains(t, "optimal range"):
+			m.TurretOptMult *= (1.0 + total)
+		case isTurretText && strings.Contains(t, "falloff"):
+			m.TurretFallMult *= (1.0 + total)
+		case isTurretText && strings.Contains(t, "tracking"):
+			m.TurretTrackMult *= (1.0 + total)
+		case strings.Contains(t, "all shield resistance"):
+			m.ShieldResistBon = 1.0 - (1.0-m.ShieldResistBon)*(1.0-math.Min(0.60, total))
+		case strings.Contains(t, "all armor resistance"):
+			m.ArmorResistBon = 1.0 - (1.0-m.ArmorResistBon)*(1.0-math.Min(0.60, total))
+		case strings.Contains(t, "shield booster") && (strings.Contains(t, "boost amount") || strings.Contains(t, "bonus to shield booster")):
+			m.ShieldBoostMult *= (1.0 + total)
+		case strings.Contains(t, "armor repairer") && (strings.Contains(t, "repair amount") || strings.Contains(t, "bonus to armor repairer")):
+			m.ArmorRepMult *= (1.0 + total)
+		case strings.Contains(t, "shield hitpoints") || strings.Contains(t, "shield capacity"):
+			m.ShieldHPMult *= (1.0 + total)
+		case strings.Contains(t, "armor hitpoints"):
+			m.ArmorHPMult *= (1.0 + total)
+		case strings.Contains(t, "maximum velocity") && !strings.Contains(t, "missile") && !strings.Contains(t, "drone"):
+			m.MaxVelocityMult *= (1.0 + total)
+		}
+	}
+
+	for _, grp := range traits.SkillBonuses {
+		lvl := skillLevel
+		if len(liveSkills) > 0 && grp.SkillTypeID > 0 {
+			lvl = float64(liveSkills[grp.SkillTypeID])
+		}
+		for _, b := range grp.Bonuses {
+			applyBonus(b, lvl, false)
+		}
+	}
+	for _, b := range traits.RoleBonuses {
+		applyBonus(b, 1.0, true)
+	}
+	return m
 }
