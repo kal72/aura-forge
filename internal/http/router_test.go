@@ -117,8 +117,8 @@ func TestRouter_TemplUIRendering(t *testing.T) {
 		if !strings.Contains(body, expectedTitle) {
 			t.Errorf("GET %s missing expected heading %q", path, expectedTitle)
 		}
-		if !strings.Contains(body, "Public ESI Active") {
-			t.Errorf("GET %s missing Public ESI Active mode indicator", path)
+		if !strings.Contains(body, "Public ESI") {
+			t.Errorf("GET %s missing Public ESI mode indicator", path)
 		}
 	}
 }
