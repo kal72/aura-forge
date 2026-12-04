@@ -75,25 +75,25 @@ type ManufacturingOpportunity struct {
 	Verdict           OpportunityVerdict `json:"verdict"`
 }
 
-// EstimateConservativeT2BPCCost returns a realistic per-run T2 BPC / Invention cost floor when the pilot
-// does not already own a T2 BPC, preventing inflated T2 margins that become net losses when buying Contract BPCs.
+// EstimateConservativeT2BPCCost returns a realistic per-run T2 self-Invention BPC cost floor when the pilot
+// does not already own a T2 BPC (10-run module/drone/rig BPC vs 1-run T2 ship BPC).
 func EstimateConservativeT2BPCCost(category string, productUnitSell float64, outputQtyPerRun int) float64 {
 	if outputQtyPerRun <= 0 {
 		outputQtyPerRun = 1
 	}
 	grossPerRun := productUnitSell * float64(outputQtyPerRun)
 	if strings.EqualFold(strings.TrimSpace(category), "Ships") {
-		pctFloor := grossPerRun * 0.18
-		if pctFloor > 3_000_000.0 {
+		pctFloor := grossPerRun * 0.12
+		if pctFloor > 1_500_000.0 {
 			return RoundISK(pctFloor)
 		}
-		return 3_000_000.0
+		return 1_500_000.0
 	}
-	pctFloor := grossPerRun * 0.20
-	if pctFloor > 400_000.0 {
+	pctFloor := grossPerRun * 0.08
+	if pctFloor > 60_000.0 {
 		return RoundISK(pctFloor)
 	}
-	return 400_000.0
+	return 60_000.0
 }
 
 // EstimateDaysToSell computes conservative expected days to liquidate a manufactured batch
