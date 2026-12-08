@@ -784,9 +784,9 @@
 					const p = polarPoint(cx, cy, rad, deg);
 					return `<text x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${color}" font-size="8.5" font-family="monospace" font-weight="bold" letter-spacing="1">${text}</text>`;
 				};
-				svg += lbl(238, 276, 'CAL', '#cbd5e1');
-				svg += lbl(-6,  277, 'CPU', '#38bdf8');
-				svg += lbl(118, 277, 'PG',  '#fb7185');
+				svg += calOver ? `<g class="tac-overload-svg">${lbl(238, 276, 'CAL!', '#ff2a55')}</g>` : lbl(238, 276, 'CAL', '#cbd5e1');
+				svg += cpuOver ? `<g class="tac-overload-svg">${lbl(-6,  277, 'CPU!', '#ff2a55')}</g>` : lbl(-6,  277, 'CPU', '#38bdf8');
+				svg += pgOver  ? `<g class="tac-overload-svg">${lbl(118, 277, 'PG!',  '#ff2a55')}</g>` : lbl(118, 277, 'PG',  '#fb7185');
 				svg += lbl(-90, 188, 'HIGH', 'rgba(226,232,240,0.36)');
 				svg += lbl(17,  188, 'MID',  'rgba(226,232,240,0.36)');
 				svg += lbl(124, 188, 'LOW',  'rgba(226,232,240,0.36)');
@@ -855,27 +855,32 @@
 					}
 				}
 
-				// Calibration Segmented Arc (Left — Silver/White)
+				// Calibration Segmented Arc (Left — Silver/White, animated crimson pulse when overloaded)
+				svg += calOver ? `<g class="tac-overload-svg">` : `<g>`;
 				for (const seg of this.calibrationTicks()) {
-					const stroke = seg.active ? (calOver ? '#f43f5e' : '#e2e8f0') : 'rgba(148,163,184,0.20)';
+					const stroke = seg.active ? (calOver ? '#ff2a55' : '#e2e8f0') : 'rgba(148,163,184,0.20)';
 					svg += `<line x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${stroke}" stroke-width="2.6" stroke-linecap="round"></line>`;
 				}
-				// CPU Segmented Arc (Right-Mid — Ice Blue #38bdf8 + Amber Ghost Preview ticks)
+				svg += `</g>`;
+				// CPU Segmented Arc (Right-Mid — Ice Blue #38bdf8 + Amber Ghost Preview ticks, animated pulse when overloaded)
 				const cpuGhostPct = (this.ghostSim && this.ghostSim.cpu && this.ghostSim.cpu.percent) || 0;
 				const cpuBaseTicks = this.cpuTicks();
 				const cpuGhostTicks = buildTickSegments(cx, cy, 258, 272, 0, 52, 28, cpuGhostPct);
+				svg += cpuOver ? `<g class="tac-overload-svg">` : `<g>`;
 				for (let i = 0; i < cpuBaseTicks.length; i++) {
 					const seg = cpuBaseTicks[i];
 					const gActive = this.ghostSim && cpuGhostTicks[i] && cpuGhostTicks[i].active;
 					let stroke = 'rgba(56,189,248,0.18)';
-					if (seg.active) stroke = cpuOver ? '#f43f5e' : '#38bdf8';
+					if (seg.active) stroke = cpuOver ? '#ff2a55' : '#38bdf8';
 					else if (gActive) stroke = (this.ghostSim.cpu.overloaded ? '#f43f5e' : '#fbbf24');
 					svg += `<line x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${stroke}" stroke-width="2.8" stroke-linecap="round"></line>`;
 				}
-				// Powergrid Segmented Arc (Bottom-Right — Crimson Coral #fb7185 + Amber Ghost Preview ticks)
+				svg += `</g>`;
+				// Powergrid Segmented Arc (Bottom-Right — Crimson Coral #fb7185 + Amber Ghost Preview ticks, animated pulse when overloaded)
 				const pgGhostPct = (this.ghostSim && this.ghostSim.powergrid && this.ghostSim.powergrid.percent) || 0;
 				const pgBaseTicks = this.powergridTicks();
 				const pgGhostTicks = buildTickSegments(cx, cy, 258, 272, 58, 112, 28, pgGhostPct);
+				svg += pgOver ? `<g class="tac-overload-svg">` : `<g>`;
 				for (let i = 0; i < pgBaseTicks.length; i++) {
 					const seg = pgBaseTicks[i];
 					const gActive = this.ghostSim && pgGhostTicks[i] && pgGhostTicks[i].active;
@@ -884,6 +889,7 @@
 					else if (gActive) stroke = (this.ghostSim.powergrid.overloaded ? '#ff2a55' : '#fbbf24');
 					svg += `<line x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${stroke}" stroke-width="2.8" stroke-linecap="round"></line>`;
 				}
+				svg += `</g>`;
 				// Hardpoint Pips (Top-Right Collar)
 				for (const pip of this.hardpointPips()) {
 					const fill = pip.used ? (pip.kind === 'turret' ? '#fde68a' : '#38bdf8') : 'rgba(148,163,184,0.24)';
