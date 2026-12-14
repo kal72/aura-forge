@@ -396,6 +396,9 @@ func buildAuraToolDefinitions(isAdmin bool) []domain.AIToolDefinition {
 		def("analyze_reprocessing",
 			"Compare Sell Raw vs Reprocess net profit (after yield, reprocessing tax, Broker Fee, and Sales Tax) for pasted EVE items/ore/loot OR the connected SSO pilot's Personal Hangar. Supports Immediate (Buy Order), Sell Order, and Self-Manufacturing (mineral buy-cost saved) modes.",
 			`{"type":"object","properties":{"paste_text":{"type":"string","description":"Newline-separated EVE items and quantities (e.g. 'Veldspar\t10000\nScordite\t5000'). Leave empty if source='hangar'."},"source":{"type":"string","enum":["clipboard","hangar"],"description":"Use 'hangar' to evaluate the connected SSO pilot's Personal Hangar, or 'clipboard' (default) for paste_text"},"hub":{"type":"string","description":"Trade hub key: jita, amarr, dodixie, rens, hek"},"pricing_mode":{"type":"string","enum":["immediate","sell_order","self_mfg"],"description":"immediate = instant sell to Buy Order (default), sell_order = list Sell Order, self_mfg = keep minerals for own Manufacturing"},"facility_base_yield_pct":{"type":"number","description":"Facility base yield percent (default 50 for NPC Station; e.g. 54 or 55.6 for rigged Upwell refinery)"},"reprocess_tax_percent":{"type":"number","description":"Reprocessing station tax percent (default 5)"}}}`),
+		def("build_and_test_pve_fit",
+			"Auto-build and live-test PvE ship fitting candidates for a target PvE site and ISK budget through the Aura Tactical CPU/PG Fitting Engine and Multi-Wave Combat Simulator. Returns a verified fit with Grade, DPS, EHP, Cost ISK, Wave Clear Time, Est. ISK/hr, and full EFT text.",
+			`{"type":"object","properties":{"site_key":{"type":"string","description":"PvE site key e.g. hs_anomaly, l2_guristas_refuge, l3_serpentis_den, l4_angel_extravaganza, abyssal_t1_electrical (default hs_anomaly)"},"budget_isk":{"type":"number","description":"Maximum total ship+fit budget in ISK (default 50000000)"},"skill_profile":{"type":"string","enum":["all_3","all_4","all_5","pilot_live"],"description":"Skill profile to simulate (default all_4)"},"preferred_ship":{"type":"string","description":"Optional preferred ship hull name e.g. Caracal, Vexor, Drake, Gila"}}}`),
 		def("propose_action_card",
 			"Attach a Human-in-the-Loop 1-click Action Card under your reply so the user can approve and execute a concrete action (open a page, save a Pilot Playbook framework, or for Admins: add an item to Catalog or create a Draft Batch/Trade Flip).",
 			`{"type":"object","properties":{"kind":{"type":"string","enum":["open_link","add_catalog","create_batch","save_playbook"]},"entry_type":{"type":"string","enum":["MANUFACTURING","TRADE"],"description":"For create_batch: MANUFACTURING for production runs or TRADE for station trading / arbitrage flips"},"title":{"type":"string"},"description":{"type":"string"},"button_label":{"type":"string"},"item_name":{"type":"string"},"type_id":{"type":"integer"},"category":{"type":"string"},"runs":{"type":"integer"},"output_qty":{"type":"integer"},"unit_sell_price":{"type":"number"},"material_cost":{"type":"number","description":"Total build cost (MFG) or total buy cost (TRADE)"},"daily_volume":{"type":"number"},"playstyle_notes":{"type":"string","description":"For save_playbook: concise operational framework/SOP text to save into Pilot Playbook Memory"},"risk_tolerance":{"type":"string","enum":["CONSERVATIVE","BALANCED","AGGRESSIVE"]},"daily_playtime":{"type":"string","description":"e.g. 30-60 mins/day"},"url":{"type":"string","description":"For open_link kind, relative app path like /manufacture, /marketplace?q=Caracal&hub=amarr, /scanner, /tracker, /pilot, /pi"}},"required":["kind","title","button_label"]}`),
@@ -1314,6 +1317,49 @@ func (s *CopilotService) executeAuraTool(
 		trace.Summary = fmt.Sprintf("Reprocess @ %s: %d Reprocess / %d Sell Raw (Gain %s)",
 			res.Hub.Name, res.ReprocessWinsCount, res.SellRawWinsCount, fmtCompactISK(res.TotalGainOverRawISK))
 		return toJSON(compact), trace, nil
+
+	case "build_and_test_pve_fit":
+		var args struct {
+			SiteKey       string  `json:"site_key"`
+			BudgetISK     float64 `json:"budget_isk"`
+			SkillProfile  string  `json:"skill_profile"`
+			PreferredShip string  `json:"preferred_ship"`
+		}
+		_ = json.Unmarshal([]byte(argsRaw), &args)
+		res, err := s.AutoBuildAndTestPVEFit(ctx, AutoFitRequest{
+			SiteKey:       args.SiteKey,
+			BudgetISK:     args.BudgetISK,
+			SkillProfile:  domain.SkillProfilePreset(strings.TrimSpace(args.SkillProfile)),
+			PreferredShip: args.PreferredShip,
+		})
+		if err != nil {
+			trace.Error = err.Error()
+			return toJSON(map[string]string{"error": err.Error()}), trace, nil
+		}
+		summaryPayload := map[string]any{
+			"ship_name":         res.FitSim.Fit.ShipName,
+			"fit_name":          res.FitSim.Fit.Name,
+			"source":            res.Source,
+			"candidates_tested": res.CandidatesTested,
+			"readiness_grade":   res.FitSim.ReadinessGrade,
+			"total_fit_cost":    res.FitSim.TotalFitCostISK,
+			"dps":               res.FitSim.Offense.TotalDPS,
+			"total_ehp":         res.FitSim.TotalEHP,
+			"sustained_tank":    res.FitSim.SustainedTankEHPs,
+			"cap_stable":        res.FitSim.Capacitor.Stable,
+			"cpu_overloaded":    res.FitSim.CPU.Overloaded,
+			"pg_overloaded":     res.FitSim.Powergrid.Overloaded,
+			"wave_verdict":      res.WaveSim.Verdict,
+			"clear_time_sec":    res.WaveSim.ClearTimeSec,
+			"remaining_hp_pct":  res.WaveSim.RemainingHPPct,
+			"est_isk_per_hour":  res.WaveSim.EstISKPerHour,
+			"payback_hours":     res.WaveSim.PaybackHours,
+			"rationale":         res.Rationale,
+			"eft":               domain.ExportEFT(res.FitSim.Fit),
+		}
+		trace.Summary = fmt.Sprintf("Auto-Fit %s (%s): Grade %s, %s in %ds (%s)",
+			res.FitSim.Fit.ShipName, res.Source, res.FitSim.ReadinessGrade, res.WaveSim.Verdict, res.WaveSim.ClearTimeSec, fmtCompactISK(res.FitSim.TotalFitCostISK))
+		return toJSON(summaryPayload), trace, nil
 
 	default:
 		trace.Error = "unknown tool"

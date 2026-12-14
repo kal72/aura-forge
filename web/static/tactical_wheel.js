@@ -226,11 +226,21 @@
 			// Batch 5: Live SSO Pilot Skills, Ammo Picker, Side-by-Side Compare & Fleet Builder
 			ssoConnected: !!(bootData && bootData.mode && bootData.mode.sso_connected),
 			ssoCharName: (bootData && bootData.mode && bootData.mode.character_name) || '',
-			compareKeyA: presets.length > 0 ? ('preset:' + presets[0].key) : '',
-			compareKeyB: presets.length > 1 ? ('preset:' + presets[1].key) : '',
+			compareModalOpen: false,
+			compareKeyA: 'current',
+			compareKeyB: presets.length > 0 ? ('preset:' + presets[0].key) : '',
 			compareResult: null,
 			compareRunning: false,
+			compareError: '',
 			fleetCounts: {},
+
+			// Aura AI Auto-Fit & Auto-Test Modal state
+			autoFitModalOpen: false,
+			autoFitSiteKey: 'hs_anomaly',
+			autoFitBudgetM: 50,
+			autoFitRunning: false,
+			autoFitResult: null,
+			autoFitError: '',
 
 			fit: defaultFit,
 			sim: null,
@@ -3296,6 +3306,13 @@
 
 			allDoctrineOptions() {
 				const opts = [];
+				if (this.fit && (this.fit.ship_type_id || this.fit.ship_name)) {
+					opts.push({
+						id: 'current',
+						label: '[Current Wheel] ' + (this.fit.name || this.fit.ship_name || 'Active Fit'),
+						fit: this.fit,
+					});
+				}
 				for (const pr of this.presets) {
 					opts.push({ id: 'preset:' + pr.key, label: '[Starter] ' + pr.name, fit: pr.fit });
 				}
@@ -3306,18 +3323,45 @@
 			},
 
 			findDoctrineFit(id) {
+				if (id === 'current') {
+					return deepClone(this.fit);
+				}
 				const found = this.allDoctrineOptions().find((o) => o.id === id);
-				return found ? found.fit : null;
+				if (!found || !found.fit) return null;
+				const cloned = deepClone(found.fit);
+				if (this.fit && this.fit.skill_profile) {
+					cloned.skill_profile = this.fit.skill_profile;
+				}
+				if (this.fit && this.fit.target_preset && !cloned.target_preset) {
+					cloned.target_preset = this.fit.target_preset;
+				}
+				return cloned;
+			},
+
+			openCompareModal() {
+				this.compareKeyA = 'current';
+				const opts = this.allDoctrineOptions();
+				if (!this.compareKeyB || this.compareKeyB === 'current') {
+					const fallback = opts.find((o) => o.id !== 'current');
+					this.compareKeyB = fallback ? fallback.id : '';
+				}
+				this.compareError = '';
+				this.compareModalOpen = true;
+				if (this.compareKeyA && this.compareKeyB) {
+					this.runFitComparison();
+				}
 			},
 
 			async runFitComparison() {
 				const fitA = this.findDoctrineFit(this.compareKeyA);
 				const fitB = this.findDoctrineFit(this.compareKeyB);
 				if (!fitA || !fitB) {
-					this.notify('Select two doctrines to compare');
+					this.compareError = 'Select two fits to compare.';
+					this.notify('Select two fits to compare');
 					return;
 				}
 				this.compareRunning = true;
+				this.compareError = '';
 				try {
 					const res = await fetch('/tactical/api/compare-fits', {
 						method: 'POST',
@@ -3327,12 +3371,98 @@
 					const data = await res.json();
 					if (res.ok) {
 						this.compareResult = data;
+					} else {
+						this.compareError = data.error || 'Failed to compare fits';
 					}
 				} catch (_) {
+					this.compareError = 'Network error comparing fits';
 					this.notify('Failed to compare fits');
 				} finally {
 					this.compareRunning = false;
 				}
+			},
+
+			compareDeltaLabel(valA, valB, suffix, isISK) {
+				const a = Number(valA || 0);
+				const b = Number(valB || 0);
+				const diff = b - a;
+				if (Math.abs(diff) < 0.05) return '0' + (suffix ? (' ' + suffix) : '');
+				const sign = diff > 0 ? '+' : '-';
+				const abs = Math.abs(diff);
+				if (isISK) return sign + this.formatISK(abs);
+				const rounded = abs >= 100 ? Math.round(abs).toLocaleString() : (Math.round(abs * 10) / 10);
+				return sign + rounded + (suffix ? (' ' + suffix) : '');
+			},
+
+			compareDeltaClass(valA, valB, higherIsBetter) {
+				const diff = Number(valB || 0) - Number(valA || 0);
+				if (Math.abs(diff) < 0.05) return 'text-slate-400';
+				const good = higherIsBetter ? diff > 0 : diff < 0;
+				return good ? 'text-emerald-300 font-bold' : 'text-rose-300 font-semibold';
+			},
+
+			mountComparedFit(which) {
+				if (!this.compareResult) return;
+				const target = which === 'a' ? this.compareResult.fit_a : this.compareResult.fit_b;
+				if (!target || !target.fit) return;
+				this.fit = deepClone(target.fit);
+				this.compareModalOpen = false;
+				this.activeMode = 'wheel';
+				this.runSimulate();
+				this.notify('Mounted ' + (this.fit.name || this.fit.ship_name) + ' on Wheel');
+			},
+
+			openAutoFitModal() {
+				if (this.waveSiteKey) {
+					this.autoFitSiteKey = this.waveSiteKey;
+				} else if (Array.isArray(this.pveSites) && this.pveSites.length > 0) {
+					this.autoFitSiteKey = this.pveSites[0].key;
+				}
+				this.autoFitError = '';
+				this.autoFitModalOpen = true;
+			},
+
+			async runAutoFit() {
+				this.autoFitRunning = true;
+				this.autoFitError = '';
+				this.autoFitResult = null;
+				try {
+					const budgetISK = Math.max(1000000, Number(this.autoFitBudgetM || 50) * 1000000);
+					const res = await fetch('/tactical/api/auto-fit', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({
+							site_key: this.autoFitSiteKey || 'hs_anomaly',
+							budget_isk: budgetISK,
+							skill_profile: (this.fit && this.fit.skill_profile) || 'all_4',
+							target_preset: (this.fit && this.fit.target_preset) || '',
+						}),
+					});
+					const data = await res.json();
+					if (!res.ok) {
+						this.autoFitError = data.error || 'Failed to build & test PvE fit';
+						return;
+					}
+					this.autoFitResult = data;
+				} catch (_) {
+					this.autoFitError = 'Network error running AI Auto-Fit';
+				} finally {
+					this.autoFitRunning = false;
+				}
+			},
+
+			mountAutoFitResult() {
+				if (!this.autoFitResult || !this.autoFitResult.fit_sim || !this.autoFitResult.fit_sim.fit) return;
+				this.fit = deepClone(this.autoFitResult.fit_sim.fit);
+				this.sim = this.autoFitResult.fit_sim;
+				if (this.autoFitResult.wave_sim) {
+					this.waveResult = this.autoFitResult.wave_sim;
+					this.waveScenarioKey = this.autoFitSiteKey;
+					this.waveStale = false;
+				}
+				this.autoFitModalOpen = false;
+				this.activeMode = 'wheel';
+				this.notify('Mounted verified fit: ' + (this.fit.name || this.fit.ship_name));
 			},
 
 			adjustFleetCount(key, delta) {

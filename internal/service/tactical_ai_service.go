@@ -93,7 +93,14 @@ func (s *CopilotService) SimulateTacticalWave(ctx context.Context, req domain.Wa
 	}
 
 	if len(waves) == 0 {
-		return domain.SimulateWaveRoom(sim, req), nil
+		res := domain.SimulateWaveRoom(sim, req)
+		var walletISK float64
+		if settings, sErr := s.GetSettings(ctx); sErr == nil && settings != nil {
+			_, availCap, _ := s.resolveProfileAndCapital(ctx, *settings)
+			walletISK = availCap
+		}
+		domain.ApplyWaveFarmROI(res, walletISK)
+		return res, nil
 	}
 
 	// Collect all unique NPC TypeIDs across all waves and fetch their CCP Dogma stats in parallel (cached in PostgreSQL esi_cache)
@@ -164,10 +171,19 @@ func (s *CopilotService) SimulateTacticalWave(ctx context.Context, req domain.Wa
 			waveLabels = append(waveLabels, lbl)
 		}
 	}
+	var res *domain.WaveSimulationResult
 	if len(resolvedWaves) == 0 {
-		return domain.SimulateWaveRoom(sim, req), nil
+		res = domain.SimulateWaveRoom(sim, req)
+	} else {
+		res = domain.SimulateMultiWaveSite(sim, req, siteName, waveLabels, resolvedWaves, totalBounty)
 	}
-	return domain.SimulateMultiWaveSite(sim, req, siteName, waveLabels, resolvedWaves, totalBounty), nil
+	var walletISK float64
+	if settings, sErr := s.GetSettings(ctx); sErr == nil && settings != nil {
+		_, availCap, _ := s.resolveProfileAndCapital(ctx, *settings)
+		walletISK = availCap
+	}
+	domain.ApplyWaveFarmROI(res, walletISK)
+	return res, nil
 }
 
 // SimulateTacticalGank runs a High-Sec CONCORD gank survival check for a ShipFit.
@@ -337,4 +353,278 @@ func parseTacticalAuditJSON(raw string) (*domain.TacticalAuditResult, bool) {
 		return nil, false
 	}
 	return &out, true
+}
+
+// AutoFitRequest configures the Aura AI Auto-Fit & Auto-Test engine.
+type AutoFitRequest struct {
+	SiteKey       string                    `json:"site_key"`
+	BudgetISK     float64                   `json:"budget_isk"`
+	SkillProfile  domain.SkillProfilePreset `json:"skill_profile"`
+	TargetPreset  string                    `json:"target_preset"`
+	PreferredShip string                    `json:"preferred_ship"`
+}
+
+// AutoFitResult returns the highest-scoring live-verified PvE fit and its wave simulation proof.
+type AutoFitResult struct {
+	FitSim           *domain.FitSimulationResult  `json:"fit_sim"`
+	WaveSim          *domain.WaveSimulationResult `json:"wave_sim"`
+	CandidatesTested int                          `json:"candidates_tested"`
+	Source           string                       `json:"source"`
+	Rationale        string                       `json:"rationale"`
+}
+
+// AutoBuildAndTestPVEFit builds candidate PvE fittings (from Starter Doctrines, Saved Fits,
+// Fly-Today Meta downgrades, and an optional live Aura AI EFT candidate), tests every candidate
+// concurrently against the CPU/PG Fitting Simulator and Multi-Wave Combat Simulator, and returns
+// the winning verified build.
+func (s *CopilotService) AutoBuildAndTestPVEFit(ctx context.Context, req AutoFitRequest) (*AutoFitResult, error) {
+	siteKey := strings.TrimSpace(req.SiteKey)
+	if siteKey == "" {
+		siteKey = "hs_anomaly"
+	}
+	budget := req.BudgetISK
+	if budget <= 0 {
+		budget = 50_000_000
+	}
+	skillProfile := req.SkillProfile
+	if skillProfile == "" {
+		skillProfile = domain.SkillProfileIntermediate
+	}
+
+	type candidate struct {
+		source string
+		fit    domain.ShipFit
+	}
+
+	candidates := make([]candidate, 0, 16)
+	seenNames := make(map[string]bool)
+	addCand := func(src string, f domain.ShipFit) {
+		if f.ShipTypeID <= 0 && strings.TrimSpace(f.ShipName) == "" {
+			return
+		}
+		if strings.EqualFold(f.Tag, "Hauling") {
+			return
+		}
+		f.SkillProfile = skillProfile
+		if req.TargetPreset != "" {
+			f.TargetPreset = req.TargetPreset
+		}
+		key := strings.ToLower(strings.TrimSpace(f.Name)) + "|" + src
+		if seenNames[key] {
+			return
+		}
+		seenNames[key] = true
+		candidates = append(candidates, candidate{source: src, fit: f})
+	}
+
+	// 1. Starter Doctrines (combat/PvE hulls)
+	for _, pr := range BuiltInTacticalPresets() {
+		addCand("doctrine", pr.Fit)
+	}
+
+	// 2. User's Saved Fittings (up to 6 most recent non-hauling fits)
+	if saved, err := s.ListTacticalFittings(ctx); err == nil {
+		added := 0
+		for _, sf := range saved {
+			if added >= 6 {
+				break
+			}
+			addCand("saved_fit", sf.Fit)
+			added++
+		}
+	}
+
+	// 3. Optional Aura AI custom EFT candidate (bounded 18s timeout so UI stays snappy)
+	if s.aiProvider != nil && s.aiProvider.IsEnabled() {
+		aiCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
+		siteDesc := siteKey
+		if site, ok := domain.LookupCuratedPVESite(siteKey); ok {
+			siteDesc = fmt.Sprintf("%s (%s, Category: %s)", site.Name, site.Faction, site.Category)
+		}
+		shipHint := ""
+		if strings.TrimSpace(req.PreferredShip) != "" {
+			shipHint = fmt.Sprintf(" Preferred ship: %s.", strings.TrimSpace(req.PreferredShip))
+		}
+		resp, err := s.aiProvider.ChatCompletion(aiCtx, domain.AIChatRequest{
+			Temperature: 0.2,
+			MaxTokens:   500,
+			Messages: []domain.AIChatMessage{
+				{
+					Role:    "system",
+					Content: "You are an expert EVE Online ship fitter. Output ONLY a valid EFT fitting block (starting with [Ship Name, Fit Name]) with real official EVE module and drone names, no markdown fences, no commentary.",
+				},
+				{
+					Role: "user",
+					Content: fmt.Sprintf("Build a beginner-safe, cap-stable PvE fit for site: %s. Max total budget: %.0f ISK. Skill profile: %s.%s Keep CPU and Powergrid under 100%%.",
+						siteDesc, budget, string(skillProfile), shipHint),
+				},
+			},
+		})
+		cancel()
+		if err == nil && resp != nil && strings.TrimSpace(resp.Content) != "" {
+			rawEFT := strings.TrimSpace(resp.Content)
+			rawEFT = strings.TrimPrefix(rawEFT, "```")
+			rawEFT = strings.TrimSuffix(rawEFT, "```")
+			if parsed, pErr := s.ImportTacticalEFT(ctx, strings.TrimSpace(rawEFT), skillProfile, req.TargetPreset); pErr == nil && parsed != nil {
+				addCand("ai_generated", parsed.Fit)
+			}
+		}
+	}
+
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("no candidate fits available to test")
+	}
+
+	// 4. Evaluate all candidates concurrently (bounded semaphore = 4)
+	type evalResult struct {
+		source  string
+		fitSim  *domain.FitSimulationResult
+		waveSim *domain.WaveSimulationResult
+		score   float64
+	}
+
+	results := make([]evalResult, 0, len(candidates)+4)
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		sem = make(chan struct{}, 4)
+	)
+
+	evaluate := func(cand candidate) {
+		defer wg.Done()
+		sem <- struct{}{}
+		defer func() { <-sem }()
+
+		fitSim, err := s.SimulateTacticalFit(ctx, cand.fit)
+		if err != nil || fitSim == nil {
+			return
+		}
+
+		// If overloaded or over-budget, also try a Fly-Today Meta/T1 downgrade automatically
+		testFit := cand.fit
+		testSim := fitSim
+		overloaded := fitSim.CPU.Overloaded || fitSim.Powergrid.Overloaded || fitSim.Calibration.Overloaded
+		if overloaded || (fitSim.TotalFitCostISK > budget && budget > 0) {
+			if adapted, aErr := s.AdaptFitToFlyToday(ctx, cand.fit); aErr == nil && adapted != nil && adapted.Simulation != nil {
+				ad := adapted.Simulation
+				adOver := ad.CPU.Overloaded || ad.Powergrid.Overloaded || ad.Calibration.Overloaded
+				if !adOver && (overloaded || ad.TotalFitCostISK < fitSim.TotalFitCostISK) {
+					testFit = ad.Fit
+					testSim = ad
+					cand.source = cand.source + "+fly_today"
+				}
+			}
+		}
+
+		waveSim, wErr := s.SimulateTacticalWave(ctx, domain.WaveSimRequest{
+			Fit:         testFit,
+			SiteKey:     siteKey,
+			ScenarioKey: siteKey,
+			Priority:    "ewar_first",
+		})
+		if wErr != nil || waveSim == nil {
+			return
+		}
+
+		// Score candidate: prioritize CLEAR > No Overload > Within Budget > Grade > Survival & Farm Speed
+		score := 0.0
+		if strings.EqualFold(waveSim.Verdict, "CLEAR") {
+			score += 10000
+		}
+		if !testSim.CPU.Overloaded && !testSim.Powergrid.Overloaded && !testSim.Calibration.Overloaded {
+			score += 5000
+		}
+		if testSim.TotalFitCostISK > 0 && testSim.TotalFitCostISK <= budget {
+			score += 3000
+		} else if testSim.TotalFitCostISK > budget {
+			overRatio := (testSim.TotalFitCostISK - budget) / budget
+			score -= overRatio * 1500
+		}
+		if strings.TrimSpace(req.PreferredShip) != "" &&
+			strings.Contains(strings.ToLower(testSim.Fit.ShipName), strings.ToLower(strings.TrimSpace(req.PreferredShip))) {
+			score += 1200
+		}
+		switch testSim.ReadinessGrade {
+		case "S":
+			score += 500
+		case "A":
+			score += 350
+		case "B":
+			score += 200
+		case "C":
+			score += 50
+		}
+		score += waveSim.RemainingHPPct * 3.0
+		if waveSim.EstISKPerHour > 0 {
+			score += waveSim.EstISKPerHour / 1_000_000.0 * 4.0
+		}
+		if waveSim.ClearTimeSec > 0 {
+			score += 600.0 / (float64(waveSim.ClearTimeSec) + 30.0) * 100.0
+		}
+		if testSim.Capacitor.Stable {
+			score += 150
+		}
+
+		mu.Lock()
+		results = append(results, evalResult{
+			source:  cand.source,
+			fitSim:  testSim,
+			waveSim: waveSim,
+			score:   score,
+		})
+		mu.Unlock()
+	}
+
+	for _, c := range candidates {
+		wg.Add(1)
+		go evaluate(c)
+	}
+	wg.Wait()
+
+	if len(results) == 0 {
+		return nil, fmt.Errorf("failed to simulate any candidate fit for site %s", siteKey)
+	}
+
+	sort.Slice(results, func(i, j int) bool {
+		return results[i].score > results[j].score
+	})
+	best := results[0]
+
+	sourceLabel := "Doctrine Verified"
+	if strings.HasPrefix(best.source, "ai_generated") {
+		sourceLabel = "Aura AI Verified"
+	} else if strings.HasPrefix(best.source, "saved_fit") {
+		sourceLabel = "Saved Fit Verified"
+	}
+	if strings.Contains(best.source, "fly_today") {
+		sourceLabel += " (Meta Downgraded)"
+	}
+
+	budgetNote := "within your ISK budget"
+	if best.fitSim.TotalFitCostISK > budget {
+		budgetNote = fmt.Sprintf("slightly above your %.0fM ISK target (cheapest viable hull that clears safely)", budget/1_000_000.0)
+	}
+	overloadNote := "Zero CPU/Powergrid overload"
+	if best.fitSim.CPU.Overloaded || best.fitSim.Powergrid.Overloaded {
+		overloadNote = "Minor fitting overload detected — consider raising CPU/PG skills"
+	}
+	rationale := fmt.Sprintf(
+		"%s (%s) ranked #1 out of %d live-tested fits: %s, %s, verdict %s in %ds with %.0f%% remaining HP.",
+		best.fitSim.Fit.Name,
+		best.fitSim.Fit.ShipName,
+		len(results),
+		overloadNote,
+		budgetNote,
+		best.waveSim.Verdict,
+		best.waveSim.ClearTimeSec,
+		best.waveSim.RemainingHPPct,
+	)
+
+	return &AutoFitResult{
+		FitSim:           best.fitSim,
+		WaveSim:          best.waveSim,
+		CandidatesTested: len(results),
+		Source:           sourceLabel,
+		Rationale:        rationale,
+	}, nil
 }

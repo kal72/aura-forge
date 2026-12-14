@@ -593,13 +593,46 @@ type WaveSimulationResult struct {
 	RemainingHPPct  float64             `json:"remaining_hp_pct"`
 	TotalEnemies    int                 `json:"total_enemies"`
 	EnemiesKilled   int                 `json:"enemies_killed"`
-	EstRewardISK    float64             `json:"est_reward_isk"`
-	FitCostISK      float64             `json:"fit_cost_isk"`
-	RiskRewardNote  string              `json:"risk_reward_note"`
-	WaveBreakdown   []WaveStageSummary  `json:"wave_breakdown,omitempty"`
-	ResolvedWaves   [][]WaveEnemySpec   `json:"resolved_waves,omitempty"`
-	KillLog         []WaveKillEntry     `json:"kill_log"`
-	Points          []WaveTimelinePoint `json:"points"`
+	EstRewardISK      float64             `json:"est_reward_isk"`
+	FitCostISK        float64             `json:"fit_cost_isk"`
+	EstISKPerHour     float64             `json:"est_isk_per_hour"`
+	PaybackClears     int                 `json:"payback_clears"`
+	PaybackHours      float64             `json:"payback_hours"`
+	WalletSharePct    float64             `json:"wallet_share_pct,omitempty"`
+	WalletRiskWarning string              `json:"wallet_risk_warning,omitempty"`
+	RiskRewardNote    string              `json:"risk_reward_note"`
+	WaveBreakdown     []WaveStageSummary  `json:"wave_breakdown,omitempty"`
+	ResolvedWaves     [][]WaveEnemySpec   `json:"resolved_waves,omitempty"`
+	KillLog           []WaveKillEntry     `json:"kill_log"`
+	Points            []WaveTimelinePoint `json:"points"`
+}
+
+// ApplyWaveFarmROI enriches a WaveSimulationResult with realistic PvE ISK/hour (including 90s warp/loot overhead),
+// ship+fit payback clears/hours, and a beginner anti-bankruptcy wallet risk warning (>30% of wallet).
+func ApplyWaveFarmROI(res *WaveSimulationResult, walletISK float64) {
+	if res == nil {
+		return
+	}
+	if res.Verdict == "CLEAR" && res.EstRewardISK > 0 && res.ClearTimeSec > 0 {
+		cycleSec := float64(res.ClearTimeSec) + 90.0 // realistic warp + loot + align overhead between sites
+		res.EstISKPerHour = RoundISK(res.EstRewardISK * (3600.0 / cycleSec))
+		if res.FitCostISK > 0 {
+			res.PaybackClears = int(math.Ceil(res.FitCostISK / res.EstRewardISK))
+			if res.EstISKPerHour > 0 {
+				res.PaybackHours = math.Round((res.FitCostISK/res.EstISKPerHour)*10) / 10
+			}
+		}
+	}
+	if walletISK > 0 && res.FitCostISK > 0 {
+		share := (res.FitCostISK / walletISK) * 100.0
+		res.WalletSharePct = math.Round(share*10) / 10
+		if share > 30.0 {
+			res.WalletRiskWarning = fmt.Sprintf(
+				"Rule of Thumb Warning: Fit costs %.0f%% of your available wallet — keep combat hulls ≤ 30%% of wallet so an unexpected loss never sets you back.",
+				share,
+			)
+		}
+	}
 }
 
 type liveWaveEnemy struct {

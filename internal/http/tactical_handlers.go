@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"aura-forge/internal/domain"
+	"aura-forge/internal/service"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -291,6 +292,21 @@ func (h *Handlers) HandleTacticalCompareFits(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	res, err := h.svc.CompareTacticalFits(r.Context(), req.FitA, req.FitB)
+	if err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, res)
+}
+
+// HandleTacticalAutoFit builds and live-tests PvE fit candidates against CPU/PG and Multi-Wave combat simulation.
+func (h *Handlers) HandleTacticalAutoFit(w http.ResponseWriter, r *http.Request) {
+	var req service.AutoFitRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid auto-fit payload"})
+		return
+	}
+	res, err := h.svc.AutoBuildAndTestPVEFit(r.Context(), req)
 	if err != nil {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

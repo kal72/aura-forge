@@ -252,3 +252,30 @@ func TestCCPStandard_CapTimeToEmptyAndPropulsionAndAmpScoping(t *testing.T) {
 		t.Fatalf("expected AB velocity ~%.0f m/s, got %.0f", want, rA.Navigation.MaxVelocityMS)
 	}
 }
+
+func TestApplyWaveFarmROI(t *testing.T) {
+	res := &WaveSimulationResult{
+		Verdict:      "CLEAR",
+		ClearTimeSec: 270, // + 90s overhead = 360s (10 sites/hr)
+		EstRewardISK: 2_500_000,
+		FitCostISK:   40_000_000,
+	}
+	// Wallet is 100M ISK => fit is 40% of wallet => must trigger anti-bankruptcy warning (>30%)
+	ApplyWaveFarmROI(res, 100_000_000)
+
+	if math.Abs(res.EstISKPerHour-25_000_000) > 1000 {
+		t.Fatalf("expected EstISKPerHour=25M, got %.0f", res.EstISKPerHour)
+	}
+	if res.PaybackClears != 16 {
+		t.Fatalf("expected PaybackClears=16, got %d", res.PaybackClears)
+	}
+	if math.Abs(res.PaybackHours-1.6) > 0.05 {
+		t.Fatalf("expected PaybackHours=1.6, got %.2f", res.PaybackHours)
+	}
+	if math.Abs(res.WalletSharePct-40.0) > 0.1 {
+		t.Fatalf("expected WalletSharePct=40.0, got %.1f", res.WalletSharePct)
+	}
+	if res.WalletRiskWarning == "" {
+		t.Fatalf("expected WalletRiskWarning when fit exceeds 30%% of wallet")
+	}
+}

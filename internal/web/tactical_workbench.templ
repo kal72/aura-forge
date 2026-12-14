@@ -396,6 +396,25 @@ templ TacticalPage(data *service.TacticalViewData) {
 							/>
 						</div>
 						<div class="flex flex-wrap items-center gap-2">
+							<!-- Quick Fit Compare & AI Auto-Fit Actions -->
+							<button
+								type="button"
+								@click="openCompareModal()"
+								title="Compare current fit side-by-side against any Saved Fit or Starter Doctrine"
+								class="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-100 hover:bg-sky-500/25 cursor-pointer transition"
+							>
+								<span>⚖</span>
+								<span>Compare</span>
+							</button>
+							<button
+								type="button"
+								@click="openAutoFitModal()"
+								title="Auto-build and live-test a PvE fit for your chosen site & budget"
+								class="inline-flex items-center gap-1 rounded-lg border border-violet-400/50 bg-violet-500/20 px-2.5 py-1 text-[11px] font-bold text-violet-100 hover:bg-violet-500/30 cursor-pointer transition"
+							>
+								<span>✨</span>
+								<span>AI Auto-Fit</span>
+							</button>
 							<!-- Live Trade Hub Fit Cost Pill -->
 							<div
 								title="Estimated total fit cost at active Trade Hub"
@@ -1236,6 +1255,35 @@ templ TacticalPage(data *service.TacticalViewData) {
 										x-text="waveResult ? waveResult.risk_reward_note : ''"
 									></div>
 
+									<!-- Feature 2: PvE Farm ROI & Ship Payback Calculator -->
+									<div x-show="waveResult && waveResult.verdict === 'CLEAR' && waveResult.est_isk_per_hour > 0" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+										<div class="rounded-lg border border-emerald-400/30 bg-slate-900/75 p-2">
+											<div class="text-[9.5px] uppercase text-slate-400">Est. Farm Rate</div>
+											<div class="font-bold text-emerald-300" x-text="waveResult ? (formatISK(waveResult.est_isk_per_hour) + '/h') : '—'"></div>
+										</div>
+										<div class="rounded-lg border border-amber-400/30 bg-slate-900/75 p-2">
+											<div class="text-[9.5px] uppercase text-slate-400">Ship Payback</div>
+											<div class="font-bold text-amber-200" x-text="waveResult && waveResult.payback_clears > 0 ? (waveResult.payback_clears + ' clears (~' + waveResult.payback_hours + 'h)') : '—'"></div>
+										</div>
+										<div class="rounded-lg border border-sky-400/30 bg-slate-900/75 p-2">
+											<div class="text-[9.5px] uppercase text-slate-400">Site Bounty</div>
+											<div class="font-bold text-sky-200" x-text="waveResult ? formatISK(waveResult.est_reward_isk) : '—'"></div>
+										</div>
+										<div class="rounded-lg border border-violet-400/30 bg-slate-900/75 p-2">
+											<div class="text-[9.5px] uppercase text-slate-400">Fit vs Wallet</div>
+											<div
+												:class="waveResult && waveResult.wallet_share_pct > 30 ? 'text-rose-300' : 'text-violet-200'"
+												class="font-bold"
+												x-text="waveResult && waveResult.wallet_share_pct > 0 ? (waveResult.wallet_share_pct + '% of wallet') : formatISK(waveResult ? waveResult.fit_cost_isk : 0)"
+											></div>
+										</div>
+									</div>
+									<div
+										x-show="waveResult && waveResult.wallet_risk_warning"
+										class="rounded-lg border border-rose-400/50 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-mono text-rose-200"
+										x-text="waveResult ? ('⚠ ' + waveResult.wallet_risk_warning) : ''"
+									></div>
+
 									<!-- Compact Kill Sequence Chips -->
 									<div x-show="waveResult && waveResult.kill_log && waveResult.kill_log.length > 0" class="flex flex-wrap gap-1.5 text-[10px] font-mono">
 										<template x-for="(k, ki) in (waveResult ? waveResult.kill_log : [])" :key="'wk-' + ki">
@@ -1500,36 +1548,69 @@ templ TacticalPage(data *service.TacticalViewData) {
 											<th class="px-3 py-2 text-left">Metric</th>
 											<th class="px-3 py-2 text-right text-violet-200" x-text="compareResult ? compareResult.fit_a.fit.name : ''"></th>
 											<th class="px-3 py-2 text-right text-amber-200" x-text="compareResult ? compareResult.fit_b.fit.name : ''"></th>
+											<th class="px-3 py-2 text-right text-sky-300">Delta (B vs A)</th>
 										</tr>
 									</thead>
 									<tbody class="divide-y divide-slate-800/70">
 										<tr>
+											<td class="px-3 py-2 text-slate-300">Readiness Grade</td>
+											<td class="px-3 py-2 text-right font-bold text-violet-200" x-text="compareResult ? ('GRADE ' + compareResult.fit_a.readiness_grade) : ''"></td>
+											<td class="px-3 py-2 text-right font-bold text-amber-200" x-text="compareResult ? ('GRADE ' + compareResult.fit_b.readiness_grade) : ''"></td>
+											<td class="px-3 py-2 text-right text-slate-400" x-text="compareResult ? (compareResult.fit_a.readiness_grade + ' → ' + compareResult.fit_b.readiness_grade) : ''"></td>
+										</tr>
+										<tr>
 											<td class="px-3 py-2 text-slate-300">Effective HP (EHP)</td>
 											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.total_ehp >= compareResult.fit_b.total_ehp ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? formatNum(compareResult.fit_a.total_ehp) : ''"></td>
 											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.total_ehp > compareResult.fit_a.total_ehp ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? formatNum(compareResult.fit_b.total_ehp) : ''"></td>
+											<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.total_ehp, compareResult.fit_b.total_ehp, true) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.total_ehp, compareResult.fit_b.total_ehp, 'EHP', false) : ''"></td>
 										</tr>
 										<tr>
 											<td class="px-3 py-2 text-slate-300">Sustained Tank (EHP/s)</td>
 											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.sustained_tank_ehps >= compareResult.fit_b.sustained_tank_ehps ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_a.sustained_tank_ehps + ' EHP/s') : ''"></td>
 											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.sustained_tank_ehps > compareResult.fit_a.sustained_tank_ehps ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_b.sustained_tank_ehps + ' EHP/s') : ''"></td>
+											<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.sustained_tank_ehps, compareResult.fit_b.sustained_tank_ehps, true) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.sustained_tank_ehps, compareResult.fit_b.sustained_tank_ehps, 'EHP/s', false) : ''"></td>
 										</tr>
 										<tr>
 											<td class="px-3 py-2 text-slate-300">Total Offense (DPS)</td>
 											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.offense.total_dps >= compareResult.fit_b.offense.total_dps ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_a.offense.total_dps + ' DPS') : ''"></td>
 											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.offense.total_dps > compareResult.fit_a.offense.total_dps ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_b.offense.total_dps + ' DPS') : ''"></td>
+											<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.offense.total_dps, compareResult.fit_b.offense.total_dps, true) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.offense.total_dps, compareResult.fit_b.offense.total_dps, 'DPS', false) : ''"></td>
 										</tr>
 										<tr>
-											<td class="px-3 py-2 text-slate-300">Align Time (Lower Wins)</td>
-											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.navigation.align_time_seconds <= compareResult.fit_b.navigation.align_time_seconds ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_a.navigation.align_time_seconds + ' s') : ''"></td>
-											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.navigation.align_time_seconds < compareResult.fit_a.navigation.align_time_seconds ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_b.navigation.align_time_seconds + ' s') : ''"></td>
+											<td class="px-3 py-2 text-slate-300">Capacitor Stability</td>
+											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.capacitor.stable ? 'text-emerald-300 font-bold' : 'text-amber-300'" x-text="compareResult ? compareResult.fit_a.capacitor.formatted_time : ''"></td>
+											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.capacitor.stable ? 'text-emerald-300 font-bold' : 'text-amber-300'" x-text="compareResult ? compareResult.fit_b.capacitor.formatted_time : ''"></td>
+											<td class="px-3 py-2 text-right text-slate-400" x-text="compareResult ? ((compareResult.fit_b.capacitor.stable && !compareResult.fit_a.capacitor.stable) ? 'Stable Gain' : (!compareResult.fit_b.capacitor.stable && compareResult.fit_a.capacitor.stable ? 'Loses Stable' : '—')) : ''"></td>
+										</tr>
+										<tr>
+											<td class="px-3 py-2 text-slate-300">Max Speed / Align</td>
+											<td class="px-3 py-2 text-right text-slate-200" x-text="compareResult ? (Math.round(compareResult.fit_a.navigation.max_velocity_ms) + ' m/s · ' + compareResult.fit_a.navigation.align_time_seconds + 's') : ''"></td>
+											<td class="px-3 py-2 text-right text-slate-200" x-text="compareResult ? (Math.round(compareResult.fit_b.navigation.max_velocity_ms) + ' m/s · ' + compareResult.fit_b.navigation.align_time_seconds + 's') : ''"></td>
+											<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.navigation.align_time_seconds, compareResult.fit_b.navigation.align_time_seconds, false) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.navigation.align_time_seconds, compareResult.fit_b.navigation.align_time_seconds, 's align', false) : ''"></td>
+										</tr>
+										<tr>
+											<td class="px-3 py-2 text-slate-300">CPU / Powergrid Load</td>
+											<td class="px-3 py-2 text-right" :class="compareResult && (compareResult.fit_a.cpu.overloaded || compareResult.fit_a.powergrid.overloaded) ? 'text-rose-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (Math.round(compareResult.fit_a.cpu.percent) + '% / ' + Math.round(compareResult.fit_a.powergrid.percent) + '%') : ''"></td>
+											<td class="px-3 py-2 text-right" :class="compareResult && (compareResult.fit_b.cpu.overloaded || compareResult.fit_b.powergrid.overloaded) ? 'text-rose-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (Math.round(compareResult.fit_b.cpu.percent) + '% / ' + Math.round(compareResult.fit_b.powergrid.percent) + '%') : ''"></td>
+											<td class="px-3 py-2 text-right text-slate-400" x-text="compareResult ? ((compareResult.fit_b.cpu.overloaded || compareResult.fit_b.powergrid.overloaded) ? 'OVERLOAD' : 'Fits OK') : ''"></td>
 										</tr>
 										<tr>
 											<td class="px-3 py-2 text-slate-300">Total Fit Cost (Lower Wins)</td>
 											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.total_fit_cost_isk <= compareResult.fit_b.total_fit_cost_isk ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? formatISK(compareResult.fit_a.total_fit_cost_isk) : ''"></td>
 											<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.total_fit_cost_isk < compareResult.fit_a.total_fit_cost_isk ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? formatISK(compareResult.fit_b.total_fit_cost_isk) : ''"></td>
+											<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.total_fit_cost_isk, compareResult.fit_b.total_fit_cost_isk, false) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.total_fit_cost_isk, compareResult.fit_b.total_fit_cost_isk, '', true) : ''"></td>
 										</tr>
 									</tbody>
 								</table>
+								<div class="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800/80 px-3 py-2">
+									<button
+										type="button"
+										@click="mountComparedFit('b')"
+										class="rounded-lg border border-amber-400/45 bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-500/25 cursor-pointer transition"
+									>
+										Mount Fit B on Wheel
+									</button>
+								</div>
 							</div>
 						</div>
 
@@ -2463,6 +2544,254 @@ templ TacticalPage(data *service.TacticalViewData) {
 									<div class="flex justify-between mb-1"><span class="text-rose-300 truncate" x-text="liveState ? liveState.enemy.name : 'Hostile'"></span><span x-text="liveState ? (Math.round(liveState.enemy.hp / Math.max(1, liveState.enemy.maxHP) * 100) + '%') : '100%'"></span></div>
 									<div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-rose-500" :style="'width:' + (liveState ? (liveState.enemy.hp / Math.max(1, liveState.enemy.maxHP) * 100) : 100) + '%'"></div></div>
 								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+
+			<!-- =============================================================
+			     SIDE-BY-SIDE FIT COMPARISON MODAL (Fit A vs Fit B)
+			     ============================================================= -->
+			<div
+				x-show="compareModalOpen"
+				x-cloak
+				@keydown.escape.window="compareModalOpen = false"
+				class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+			>
+				<div @click.away="compareModalOpen = false" class="tactical-panel flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-sky-400/40 shadow-2xl">
+					<div class="flex items-center justify-between border-b border-slate-700/70 px-5 py-3.5">
+						<div>
+							<h3 class="text-base font-bold text-white">Side-by-Side Fit Comparison</h3>
+							<p class="text-xs text-slate-300">Compare your active wheel fit against any Saved Fit or Starter Doctrine under your active skill profile.</p>
+						</div>
+						<button type="button" @click="compareModalOpen = false" aria-label="Close" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer">✕</button>
+					</div>
+					<div class="overflow-y-auto p-5 space-y-4">
+						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_1fr_auto] items-end">
+							<div>
+								<label class="block text-[10px] font-mono uppercase tracking-wider text-violet-300 mb-1">Fit A (Baseline)</label>
+								<select x-model="compareKeyA" @change="runFitComparison()" class="w-full rounded-xl border border-violet-400/35 bg-slate-950/85 px-3 py-2 text-xs font-semibold text-white focus:outline-none">
+									<template x-for="opt in allDoctrineOptions()" :key="'mca-' + opt.id">
+										<option :value="opt.id" x-text="opt.label"></option>
+									</template>
+								</select>
+							</div>
+							<div>
+								<label class="block text-[10px] font-mono uppercase tracking-wider text-amber-300 mb-1">Fit B (Challenger)</label>
+								<select x-model="compareKeyB" @change="runFitComparison()" class="w-full rounded-xl border border-amber-400/35 bg-slate-950/85 px-3 py-2 text-xs font-semibold text-white focus:outline-none">
+									<template x-for="opt in allDoctrineOptions()" :key="'mcb-' + opt.id">
+										<option :value="opt.id" x-text="opt.label"></option>
+									</template>
+								</select>
+							</div>
+							<button
+								type="button"
+								@click="runFitComparison()"
+								:disabled="compareRunning"
+								class="rounded-xl border border-sky-400/50 bg-sky-500/20 px-4 py-2 text-xs font-bold text-sky-100 hover:bg-sky-500/30 cursor-pointer transition disabled:opacity-50"
+							>
+								<span x-text="compareRunning ? 'Simulating...' : 'Compare'"></span>
+							</button>
+						</div>
+
+						<div x-show="compareError" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200" x-text="compareError"></div>
+
+						<div x-show="compareResult" class="overflow-x-auto rounded-xl border border-slate-700/70 bg-slate-950/80">
+							<table class="w-full text-xs font-mono">
+								<thead class="border-b border-slate-700/70 text-[10.5px] uppercase text-slate-400">
+									<tr>
+										<th class="px-3 py-2.5 text-left">Metric</th>
+										<th class="px-3 py-2.5 text-right text-violet-200" x-text="compareResult ? compareResult.fit_a.fit.name : ''"></th>
+										<th class="px-3 py-2.5 text-right text-amber-200" x-text="compareResult ? compareResult.fit_b.fit.name : ''"></th>
+										<th class="px-3 py-2.5 text-right text-sky-300">Delta (B vs A)</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-slate-800/70">
+									<tr>
+										<td class="px-3 py-2 text-slate-300">Readiness Grade</td>
+										<td class="px-3 py-2 text-right font-bold text-violet-200" x-text="compareResult ? ('GRADE ' + compareResult.fit_a.readiness_grade) : ''"></td>
+										<td class="px-3 py-2 text-right font-bold text-amber-200" x-text="compareResult ? ('GRADE ' + compareResult.fit_b.readiness_grade) : ''"></td>
+										<td class="px-3 py-2 text-right text-slate-400" x-text="compareResult ? (compareResult.fit_a.readiness_grade + ' → ' + compareResult.fit_b.readiness_grade) : ''"></td>
+									</tr>
+									<tr>
+										<td class="px-3 py-2 text-slate-300">Total Offense (DPS)</td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.offense.total_dps >= compareResult.fit_b.offense.total_dps ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_a.offense.total_dps + ' DPS') : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.offense.total_dps > compareResult.fit_a.offense.total_dps ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_b.offense.total_dps + ' DPS') : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.offense.total_dps, compareResult.fit_b.offense.total_dps, true) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.offense.total_dps, compareResult.fit_b.offense.total_dps, 'DPS', false) : ''"></td>
+									</tr>
+									<tr>
+										<td class="px-3 py-2 text-slate-300">Alpha Volley</td>
+										<td class="px-3 py-2 text-right text-slate-200" x-text="compareResult ? formatNum(compareResult.fit_a.offense.alpha_volley) : ''"></td>
+										<td class="px-3 py-2 text-right text-slate-200" x-text="compareResult ? formatNum(compareResult.fit_b.offense.alpha_volley) : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.offense.alpha_volley, compareResult.fit_b.offense.alpha_volley, true) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.offense.alpha_volley, compareResult.fit_b.offense.alpha_volley, '', false) : ''"></td>
+									</tr>
+									<tr>
+										<td class="px-3 py-2 text-slate-300">Effective HP (EHP)</td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.total_ehp >= compareResult.fit_b.total_ehp ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? formatNum(compareResult.fit_a.total_ehp) : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.total_ehp > compareResult.fit_a.total_ehp ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? formatNum(compareResult.fit_b.total_ehp) : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.total_ehp, compareResult.fit_b.total_ehp, true) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.total_ehp, compareResult.fit_b.total_ehp, 'EHP', false) : ''"></td>
+									</tr>
+									<tr>
+										<td class="px-3 py-2 text-slate-300">Sustained Tank (EHP/s)</td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.sustained_tank_ehps >= compareResult.fit_b.sustained_tank_ehps ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_a.sustained_tank_ehps + ' EHP/s') : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.sustained_tank_ehps > compareResult.fit_a.sustained_tank_ehps ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (compareResult.fit_b.sustained_tank_ehps + ' EHP/s') : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.sustained_tank_ehps, compareResult.fit_b.sustained_tank_ehps, true) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.sustained_tank_ehps, compareResult.fit_b.sustained_tank_ehps, 'EHP/s', false) : ''"></td>
+									</tr>
+									<tr>
+										<td class="px-3 py-2 text-slate-300">Capacitor Stability</td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.capacitor.stable ? 'text-emerald-300 font-bold' : 'text-amber-300'" x-text="compareResult ? compareResult.fit_a.capacitor.formatted_time : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.capacitor.stable ? 'text-emerald-300 font-bold' : 'text-amber-300'" x-text="compareResult ? compareResult.fit_b.capacitor.formatted_time : ''"></td>
+										<td class="px-3 py-2 text-right text-slate-400" x-text="compareResult ? ((compareResult.fit_b.capacitor.stable && !compareResult.fit_a.capacitor.stable) ? 'Stable Gain' : (!compareResult.fit_b.capacitor.stable && compareResult.fit_a.capacitor.stable ? 'Loses Stable' : '—')) : ''"></td>
+									</tr>
+									<tr>
+										<td class="px-3 py-2 text-slate-300">Max Speed / Align</td>
+										<td class="px-3 py-2 text-right text-slate-200" x-text="compareResult ? (Math.round(compareResult.fit_a.navigation.max_velocity_ms) + ' m/s · ' + compareResult.fit_a.navigation.align_time_seconds + 's') : ''"></td>
+										<td class="px-3 py-2 text-right text-slate-200" x-text="compareResult ? (Math.round(compareResult.fit_b.navigation.max_velocity_ms) + ' m/s · ' + compareResult.fit_b.navigation.align_time_seconds + 's') : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.navigation.max_velocity_ms, compareResult.fit_b.navigation.max_velocity_ms, true) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.navigation.max_velocity_ms, compareResult.fit_b.navigation.max_velocity_ms, 'm/s', false) : ''"></td>
+									</tr>
+									<tr>
+										<td class="px-3 py-2 text-slate-300">CPU / Powergrid Load</td>
+										<td class="px-3 py-2 text-right" :class="compareResult && (compareResult.fit_a.cpu.overloaded || compareResult.fit_a.powergrid.overloaded) ? 'text-rose-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (Math.round(compareResult.fit_a.cpu.percent) + '% / ' + Math.round(compareResult.fit_a.powergrid.percent) + '%') : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult && (compareResult.fit_b.cpu.overloaded || compareResult.fit_b.powergrid.overloaded) ? 'text-rose-300 font-bold' : 'text-slate-200'" x-text="compareResult ? (Math.round(compareResult.fit_b.cpu.percent) + '% / ' + Math.round(compareResult.fit_b.powergrid.percent) + '%') : ''"></td>
+										<td class="px-3 py-2 text-right text-slate-400" x-text="compareResult ? ((compareResult.fit_b.cpu.overloaded || compareResult.fit_b.powergrid.overloaded) ? 'OVERLOAD' : 'Fits OK') : ''"></td>
+									</tr>
+									<tr>
+										<td class="px-3 py-2 text-slate-300">Total Fit Cost</td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_a.total_fit_cost_isk <= compareResult.fit_b.total_fit_cost_isk ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? formatISK(compareResult.fit_a.total_fit_cost_isk) : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult && compareResult.fit_b.total_fit_cost_isk < compareResult.fit_a.total_fit_cost_isk ? 'text-emerald-300 font-bold' : 'text-slate-200'" x-text="compareResult ? formatISK(compareResult.fit_b.total_fit_cost_isk) : ''"></td>
+										<td class="px-3 py-2 text-right" :class="compareResult ? compareDeltaClass(compareResult.fit_a.total_fit_cost_isk, compareResult.fit_b.total_fit_cost_isk, false) : ''" x-text="compareResult ? compareDeltaLabel(compareResult.fit_a.total_fit_cost_isk, compareResult.fit_b.total_fit_cost_isk, '', true) : ''"></td>
+									</tr>
+								</tbody>
+							</table>
+						</div>
+
+						<div x-show="compareResult" class="flex flex-wrap items-center justify-end gap-2">
+							<button
+								type="button"
+								@click="mountComparedFit('b')"
+								class="rounded-xl border border-amber-400/50 bg-amber-500/20 px-4 py-2 text-xs font-bold text-amber-100 hover:bg-amber-500/30 cursor-pointer transition"
+							>
+								Mount Fit B on Wheel
+							</button>
+						</div>
+					</div>
+				</div>
+			</div>
+
+			<!-- =============================================================
+			     AURA AI AUTO-FIT & AUTO-TEST MODAL
+			     ============================================================= -->
+			<div
+				x-show="autoFitModalOpen"
+				x-cloak
+				@keydown.escape.window="autoFitModalOpen = false"
+				class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+			>
+				<div @click.away="autoFitModalOpen = false" class="tactical-panel flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-violet-400/45 shadow-2xl">
+					<div class="flex items-center justify-between border-b border-slate-700/70 px-5 py-3.5">
+						<div>
+							<h3 class="text-base font-bold text-white">Aura AI Auto-Fit &amp; Auto-Test</h3>
+							<p class="text-xs text-slate-300">Select a target PvE site &amp; budget. Aura tests candidate fits live through the CPU/PG + Wave Combat Simulator and returns a verified build.</p>
+						</div>
+						<button type="button" @click="autoFitModalOpen = false" aria-label="Close" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer">✕</button>
+					</div>
+					<div class="overflow-y-auto p-5 space-y-4">
+						<div class="grid grid-cols-1 gap-3 sm:grid-cols-[1.5fr_1fr_auto] items-end">
+							<div>
+								<label class="block text-[10px] font-mono uppercase tracking-wider text-violet-300 mb-1">Target PvE Site</label>
+								<select x-model="autoFitSiteKey" class="w-full rounded-xl border border-violet-400/35 bg-slate-950/85 px-3 py-2 text-xs font-semibold text-white focus:outline-none">
+									<template x-for="site in pveSites" :key="'af-' + site.key">
+										<option :value="site.key" x-text="site.name + (site.faction ? (' [' + site.faction + ']') : '')"></option>
+									</template>
+								</select>
+							</div>
+							<div>
+								<label class="block text-[10px] font-mono uppercase tracking-wider text-amber-300 mb-1">Max Budget (Million ISK)</label>
+								<input
+									type="number"
+									min="5"
+									max="5000"
+									step="5"
+									x-model.number="autoFitBudgetM"
+									class="w-full rounded-xl border border-amber-400/35 bg-slate-950/85 px-3 py-2 text-xs font-mono font-bold text-amber-200 focus:outline-none"
+								/>
+							</div>
+							<button
+								type="button"
+								@click="runAutoFit()"
+								:disabled="autoFitRunning"
+								class="rounded-xl border border-violet-400/55 bg-violet-500/25 px-4 py-2 text-xs font-bold text-violet-100 hover:bg-violet-500/35 cursor-pointer transition disabled:opacity-50"
+							>
+								<span x-text="autoFitRunning ? 'Testing Fits...' : 'Build & Test Fit'"></span>
+							</button>
+						</div>
+
+						<div class="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
+							<span>Skill Profile: <strong class="text-slate-200" x-text="(fit && fit.skill_profile) || 'all_4'"></strong></span>
+							<span>•</span>
+							<span>Checks: Zero CPU/PG Overload + Live Multi-Wave Clear Verification</span>
+						</div>
+
+						<div x-show="autoFitError" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200" x-text="autoFitError"></div>
+
+						<div x-show="autoFitResult" class="rounded-xl border border-emerald-400/35 bg-slate-950/80 p-4 space-y-3">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div class="flex items-center gap-2.5">
+									<img
+										x-show="autoFitResult && autoFitResult.fit_sim"
+										:src="autoFitResult && autoFitResult.fit_sim ? shipRenderURL(autoFitResult.fit_sim.fit.ship_type_id) : ''"
+										class="h-12 w-12 rounded-xl border border-slate-700 object-cover"
+									/>
+									<div>
+										<div class="text-sm font-bold text-white" x-text="autoFitResult && autoFitResult.fit_sim ? autoFitResult.fit_sim.fit.name : ''"></div>
+										<div class="text-[11px] font-mono text-slate-400" x-text="autoFitResult ? (autoFitResult.fit_sim.fit.ship_name + ' · Tested ' + autoFitResult.candidates_tested + ' candidates · Source: ' + autoFitResult.source) : ''"></div>
+									</div>
+								</div>
+								<div class="flex items-center gap-2">
+									<span
+										x-show="autoFitResult && autoFitResult.fit_sim"
+										class="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-0.5 text-xs font-mono font-extrabold text-emerald-200"
+										x-text="autoFitResult && autoFitResult.fit_sim ? ('GRADE ' + autoFitResult.fit_sim.readiness_grade) : ''"
+									></span>
+									<span
+										x-show="autoFitResult && autoFitResult.wave_sim"
+										:class="autoFitResult && autoFitResult.wave_sim.verdict === 'CLEAR' ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200' : 'border-amber-400/50 bg-amber-500/20 text-amber-200'"
+										class="rounded-lg border px-2.5 py-0.5 text-xs font-mono font-extrabold"
+										x-text="autoFitResult && autoFitResult.wave_sim ? autoFitResult.wave_sim.verdict : ''"
+									></span>
+								</div>
+							</div>
+
+							<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+								<div class="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+									<div class="text-[10px] uppercase text-slate-400">Fit Cost</div>
+									<div class="font-bold text-amber-200" x-text="autoFitResult && autoFitResult.fit_sim ? formatISK(autoFitResult.fit_sim.total_fit_cost_isk) : ''"></div>
+								</div>
+								<div class="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+									<div class="text-[10px] uppercase text-slate-400">Offense / Tank</div>
+									<div class="font-bold text-emerald-300" x-text="autoFitResult && autoFitResult.fit_sim ? (autoFitResult.fit_sim.offense.total_dps + ' DPS · ' + autoFitResult.fit_sim.sustained_tank_ehps + ' EHP/s') : ''"></div>
+								</div>
+								<div class="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+									<div class="text-[10px] uppercase text-slate-400">Wave Clear</div>
+									<div class="font-bold text-sky-300" x-text="autoFitResult && autoFitResult.wave_sim ? (autoFitResult.wave_sim.clear_time_sec + 's (' + Math.round(autoFitResult.wave_sim.remaining_hp_pct) + '% HP left)') : ''"></div>
+								</div>
+								<div class="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+									<div class="text-[10px] uppercase text-slate-400">Est. Farm Rate</div>
+									<div class="font-bold text-violet-300" x-text="autoFitResult && autoFitResult.wave_sim && autoFitResult.wave_sim.est_isk_per_hour > 0 ? (formatISK(autoFitResult.wave_sim.est_isk_per_hour) + '/hr') : 'N/A'"></div>
+								</div>
+							</div>
+
+							<p class="text-xs leading-relaxed text-slate-200" x-text="autoFitResult ? autoFitResult.rationale : ''"></p>
+
+							<div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+								<button
+									type="button"
+									@click="mountAutoFitResult()"
+									class="rounded-xl border border-emerald-400/55 bg-emerald-500/25 px-4 py-2 text-xs font-bold text-emerald-100 hover:bg-emerald-500/35 cursor-pointer transition"
+								>
+									Mount Verified Fit on Wheel
+								</button>
 							</div>
 						</div>
 					</div>

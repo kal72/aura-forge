@@ -93,6 +93,7 @@ func NewRouterWithAuth(svc *service.CopilotService, authSvc *service.AuthService
 			r.Post("/api/combat-log", h.HandleTacticalCombatLog)
 			r.Post("/api/fly-today", h.HandleTacticalFlyToday)
 			r.Post("/api/compare-fits", h.HandleTacticalCompareFits)
+			r.Post("/api/auto-fit", h.HandleTacticalAutoFit)
 		})
 
 		// Dedicated EVE Online Pilot Hub (accessible via Topbar Account Chip when EVE SSO is connected)
