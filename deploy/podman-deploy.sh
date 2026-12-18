@@ -9,7 +9,7 @@ IMAGE_NAME="${2:?image_name is required}"
 APP_PORT="${3:-8081}"
 APP_BIND="${4:-127.0.0.1}"
 
-CONTAINER_NAME="aura-forge-${TARGET_ENV}"
+CONTAINER_NAME="aura-forge"
 
 echo "=========================================================="
 echo " Deploying aura-forge (${TARGET_ENV})"
