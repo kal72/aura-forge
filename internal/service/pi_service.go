@@ -339,3 +339,51 @@ func (s *CopilotService) GetPIPlanetLayout(ctx context.Context, planetID int32) 
 	}
 	return piSync.GetPIPlanetLayout(ctx, tok, planetID)
 }
+
+// SimulatePIEmpire computes a live multi-planet PI production & revenue simulation using live Trade Hub prices
+// and the pilot's Broker Fee & Sales Tax settings.
+func (s *CopilotService) SimulatePIEmpire(
+	ctx context.Context,
+	planets []domain.PIPlanetSimInput,
+	hubKey string,
+	durationDays int,
+	pocoTaxPct float64,
+	sellMode string,
+	epithalCapM3 float64,
+) (*domain.PIEmpireSimResult, error) {
+	if len(planets) == 0 {
+		return nil, fmt.Errorf("please add at least one planet to simulate")
+	}
+	hub := domain.LookupTradeHub(hubKey)
+	if s.market == nil {
+		return nil, fmt.Errorf("Public ESI market provider is not available")
+	}
+
+	typeIDs := domain.CollectPIEmpireSimTypeIDs(planets)
+	if len(typeIDs) == 0 {
+		return nil, fmt.Errorf("no valid P1–P4 PI products selected")
+	}
+
+	prices, err := s.fetchHubPrices(ctx, hub, typeIDs)
+	if err != nil {
+		return nil, fmt.Errorf("fetching live %s PI prices: %w", hub.Name, err)
+	}
+
+	brokerFee := 3.0
+	salesTax := 3.6
+	if settings, sErr := s.GetSettings(ctx); sErr == nil && settings != nil {
+		brokerFee = settings.BrokerFeePercent
+		salesTax = settings.SalesTaxPercent
+	}
+
+	res := domain.SimulatePIEmpire(planets, prices, domain.PIEmpireSimOptions{
+		Hub:               hub,
+		DurationDays:      durationDays,
+		POCOTaxPercent:    pocoTaxPct,
+		SellMode:          sellMode,
+		BrokerFeePercent:  brokerFee,
+		SalesTaxPercent:   salesTax,
+		EpithalCapacityM3: epithalCapM3,
+	})
+	return &res, nil
+}

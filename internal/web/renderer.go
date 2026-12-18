@@ -224,6 +224,11 @@ func (tr *TemplRenderer) RenderPISalesCalcPartial(w http.ResponseWriter, r *http
 	return PISalesCalcPartial(res, unmatched, errMsg).Render(r.Context(), w)
 }
 
+func (tr *TemplRenderer) RenderPISimPartial(w http.ResponseWriter, r *http.Request, res *domain.PIEmpireSimResult, errMsg string) error {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	return PISimPartial(res, errMsg).Render(r.Context(), w)
+}
+
 func (tr *TemplRenderer) RenderTactical(w http.ResponseWriter, r *http.Request, data *service.TacticalViewData) error {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	return TacticalPage(data).Render(r.Context(), w)

@@ -100,6 +100,69 @@ templ PIPage(mode service.ModeInfo, items []domain.PICommodity, selectedTree *do
 				salesRows: [{ uid: 1, typeId: '9832', qty: 1000, open: false, q: '' }],
 				salesNextUID: 2,
 				showSalesPaste: false,
+				simPlanets: [
+					{ uid: 1, label: 'Planet 1 (Storm)', planetType: 'Storm', mode: 'extract', typeId: '9832', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+					{ uid: 2, label: 'Planet 2 (Barren)', planetType: 'Barren', mode: 'extract', typeId: '3689', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+					{ uid: 3, label: 'Planet 3 (Temperate)', planetType: 'Temperate', mode: 'extract', typeId: '2312', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' }
+				],
+				simNextUID: 4,
+				addSimPlanet() {
+					if (this.simPlanets.length >= 18) return;
+					const n = this.simPlanets.length + 1;
+					this.simPlanets.push({
+						uid: this.simNextUID++,
+						label: 'Planet ' + n,
+						planetType: 'Barren',
+						mode: 'extract',
+						typeId: '9832',
+						factories: 2,
+						efficiency: 85,
+						resetDays: 3,
+						open: false,
+						q: ''
+					});
+				},
+				removeSimPlanet(uid) {
+					if (this.simPlanets.length <= 1) return;
+					this.simPlanets = this.simPlanets.filter(p => p.uid !== uid);
+				},
+				onSimModeChange(row) {
+					if (row.mode === 'factory') {
+						if (row.factories <= 3) row.factories = 10;
+						row.efficiency = 95;
+						row.resetDays = 2;
+					} else {
+						if (row.factories > 6) row.factories = 2;
+						row.efficiency = 85;
+						row.resetDays = 3;
+					}
+				},
+				applySimPreset(key) {
+					if (key === 'starter_3') {
+						this.simPlanets = [
+							{ uid: this.simNextUID++, label: 'Planet 1 (Storm)', planetType: 'Storm', mode: 'extract', typeId: '9832', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 2 (Barren)', planetType: 'Barren', mode: 'extract', typeId: '3689', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 3 (Temperate)', planetType: 'Temperate', mode: 'extract', typeId: '2312', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' }
+						];
+					} else if (key === 'passive_5') {
+						this.simPlanets = [
+							{ uid: this.simNextUID++, label: 'Planet 1 (Storm)', planetType: 'Storm', mode: 'extract', typeId: '9832', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 2 (Gas)', planetType: 'Gas', mode: 'extract', typeId: '9832', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 3 (Barren)', planetType: 'Barren', mode: 'extract', typeId: '3689', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 4 (Plasma)', planetType: 'Plasma', mode: 'extract', typeId: '3689', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 5 (Temperate)', planetType: 'Temperate', mode: 'extract', typeId: '2312', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' }
+						];
+					} else if (key === 'factory_6') {
+						this.simPlanets = [
+							{ uid: this.simNextUID++, label: 'Planet 1 (Storm)', planetType: 'Storm', mode: 'extract', typeId: '9832', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 2 (Barren)', planetType: 'Barren', mode: 'extract', typeId: '3689', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 3 (Plasma)', planetType: 'Plasma', mode: 'extract', typeId: '3689', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 4 (Gas)', planetType: 'Gas', mode: 'extract', typeId: '9832', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 5 (Temperate)', planetType: 'Temperate', mode: 'extract', typeId: '2312', factories: 2, efficiency: 85, resetDays: 3, open: false, q: '' },
+							{ uid: this.simNextUID++, label: 'Planet 6 (Robotics Hub)', planetType: 'Barren', mode: 'factory', typeId: '9848', factories: 10, efficiency: 95, resetDays: 2, open: false, q: '' }
+						];
+					}
+				},
 				getPIItem(tid) {
 					const n = Number(tid);
 					return this.piItems.find(it => it.id === n) || { id: n, name: 'Select PI Item', tier: 'P2' };
@@ -196,6 +259,14 @@ templ PIPage(mode service.ModeInfo, items []domain.PICommodity, selectedTree *do
 						class="rounded-lg px-3.5 py-1.5 text-xs font-bold tracking-wide transition cursor-pointer"
 					>
 						PI Sales Calculator
+					</button>
+					<button
+						type="button"
+						@click="tab = 'simulator'"
+						:class="tab === 'simulator' ? 'bg-fuchsia-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'"
+						class="rounded-lg px-3.5 py-1.5 text-xs font-bold tracking-wide transition cursor-pointer"
+					>
+						PI Empire Simulator
 					</button>
 					if mode.IsAdmin() {
 						<button
@@ -653,6 +724,221 @@ templ PIPage(mode service.ModeInfo, items []domain.PICommodity, selectedTree *do
 				<div id="pi-sales-results">
 					<div class="tactical-panel rounded-xl p-8 text-center text-xs text-slate-300/80">
 						Add 1 or more PI items with your unit quantities (or paste directly from your EVE Hangar / Epithal) and click <strong>Calculate Live Sales Profit</strong>.
+					</div>
+				</div>
+			</div>
+
+			<!-- TAB 5: MULTI-PLANET PI EMPIRE PRODUCTION & INCOME SIMULATOR -->
+			<div x-cloak x-show="tab === 'simulator'" class="space-y-5">
+				<div class="tactical-panel rounded-xl p-4 space-y-4">
+					<div class="flex flex-wrap items-start justify-between gap-3">
+						<div>
+							<h2 class="text-sm font-bold text-white">{ i18n.L(ctx, "PI Empire Production & Income Simulator", "Simulator Produksi & Pendapatan PI Multi-Planet") }</h2>
+							<p class="text-[11px] text-slate-300/80 mt-0.5">{ i18n.L(ctx, "Configure 1 to 18 planets (Extract P0→P1/P2 or dedicated Factory Planets) to project daily/weekly/monthly ISK profit, Launchpad fill times, Epithal hauling trips, setup payback, and effective active ISK/hour.", "Atur 1 hingga 18 planet (Extract P0→P1/P2 atau Factory Planet) untuk simulasi profit harian/mingguan/bulanan, waktu penuh Launchpad, trip Epithal, balik modal setup, dan Effective Active ISK/jam.") }</p>
+						</div>
+						<div class="flex flex-wrap items-center gap-1.5">
+							<button type="button" @click="applySimPreset('starter_3')" class="rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20 transition cursor-pointer">
+								Preset: 3-Planet Starter
+							</button>
+							<button type="button" @click="applySimPreset('passive_5')" class="rounded-lg border border-sky-400/35 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20 transition cursor-pointer">
+								Preset: 5-Planet Passive P2
+							</button>
+							<button type="button" @click="applySimPreset('factory_6')" class="rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/10 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-200 hover:bg-fuchsia-500/20 transition cursor-pointer">
+								Preset: 6-Planet + Robotics Factory
+							</button>
+						</div>
+					</div>
+
+					<form
+						hx-post="/pi/simulate"
+						hx-target="#pi-sim-results"
+						hx-swap="innerHTML"
+						hx-indicator="#pi-sim-spinner"
+						class="space-y-4"
+					>
+						<!-- Global Simulation Options -->
+						<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+							<div>
+								<label class="block text-[10px] font-mono uppercase text-slate-300 mb-1">Trade Hub</label>
+								<select name="hub" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
+									for _, h := range domain.MajorTradeHubs {
+										<option value={ h.Key }>{ h.Name } ({ h.RegionName })</option>
+									}
+								</select>
+							</div>
+							<div>
+								<label class="block text-[10px] font-mono uppercase text-slate-300 mb-1">Simulation Duration</label>
+								<select name="duration_days" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
+									<option value="1">1 Day (24 Hours)</option>
+									<option value="7">7 Days (1 Week)</option>
+									<option value="14">14 Days (2 Weeks)</option>
+									<option value="30" selected>30 Days (1 Month)</option>
+									<option value="90">90 Days (1 Quarter)</option>
+								</select>
+							</div>
+							<div>
+								<label class="block text-[10px] font-mono uppercase text-slate-300 mb-1">Sell Mode</label>
+								<select name="sell_mode" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
+									<option value="sell_order" selected>Sell Order (Broker + Sales Tax)</option>
+									<option value="instant_buy">Instant Sell to Buy Order (Tax Only)</option>
+								</select>
+							</div>
+							<div>
+								<label class="block text-[10px] font-mono uppercase text-slate-300 mb-1">POCO Tax (%)</label>
+								<input type="number" name="poco_tax" value="5.0" min="0" max="25" step="0.5" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-white"/>
+							</div>
+							<div>
+								<label class="block text-[10px] font-mono uppercase text-slate-300 mb-1">Epithal Hold (m³)</label>
+								<select name="epithal_capacity" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
+									<option value="49500">49,500 m³ (Hauler I)</option>
+									<option value="54000">54,000 m³ (Hauler II)</option>
+									<option value="58500">58,500 m³ (Hauler III)</option>
+									<option value="63000" selected>63,000 m³ (Hauler IV)</option>
+									<option value="67500">67,500 m³ (Hauler V)</option>
+								</select>
+							</div>
+						</div>
+
+						<!-- Multi-Planet Roster Builder -->
+						<div class="rounded-xl border border-violet-400/20 bg-slate-950/45 p-3 space-y-2.5">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div class="flex items-center gap-2">
+									<span class="text-[10px] font-mono uppercase tracking-wider text-fuchsia-300">Planet Setup Roster</span>
+									<span class="rounded border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 font-mono text-[10px] text-violet-200" x-text="simPlanets.length + ' Planet(s) • ' + Math.ceil(simPlanets.length / 6) + ' Char(s)'"></span>
+								</div>
+								<button
+									type="button"
+									@click="addSimPlanet()"
+									:disabled="simPlanets.length >= 18"
+									class="rounded-md border border-fuchsia-400/40 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25 transition cursor-pointer disabled:opacity-40"
+								>
+									+ Add Planet
+								</button>
+							</div>
+
+							<div class="space-y-2">
+								<template x-for="(p, idx) in simPlanets" :key="p.uid">
+									<div class="grid grid-cols-1 gap-2 rounded-lg border border-slate-800/90 bg-slate-900/60 p-2.5 lg:grid-cols-12 lg:items-center">
+										<!-- Label -->
+										<div class="lg:col-span-2">
+											<label class="block text-[9px] font-mono uppercase text-slate-400 mb-0.5">Planet Label</label>
+											<input type="text" name="planet_label" x-model="p.label" class="w-full rounded-md border border-slate-700 bg-slate-950/80 px-2 py-1.5 text-xs text-white focus:border-fuchsia-400/70 focus:outline-none"/>
+										</div>
+										<!-- Planet Type -->
+										<div class="lg:col-span-2">
+											<label class="block text-[9px] font-mono uppercase text-slate-400 mb-0.5">Planet Type</label>
+											<select name="planet_type" x-model="p.planetType" class="w-full rounded-md border border-slate-700 bg-slate-950/80 px-2 py-1.5 text-xs text-white">
+												<option value="Barren">Barren</option>
+												<option value="Temperate">Temperate</option>
+												<option value="Lava">Lava</option>
+												<option value="Plasma">Plasma</option>
+												<option value="Gas">Gas</option>
+												<option value="Oceanic">Oceanic</option>
+												<option value="Storm">Storm</option>
+												<option value="Ice">Ice</option>
+											</select>
+										</div>
+										<!-- Mode -->
+										<div class="lg:col-span-2">
+											<label class="block text-[9px] font-mono uppercase text-slate-400 mb-0.5">Mode</label>
+											<select name="planet_mode" x-model="p.mode" @change="onSimModeChange(p)" class="w-full rounded-md border border-slate-700 bg-slate-950/80 px-2 py-1.5 text-xs text-white">
+												<option value="extract">Extract (Self P0)</option>
+												<option value="factory">Factory (Buy Inputs)</option>
+											</select>
+										</div>
+										<!-- Searchable Product Picker -->
+										<div class="lg:col-span-3 relative" @click.away="p.open = false">
+											<label class="block text-[9px] font-mono uppercase text-slate-400 mb-0.5">Product (P1–P4)</label>
+											<input type="hidden" name="product_type_id" :value="p.typeId"/>
+											<button
+												type="button"
+												@click="p.open = !p.open; p.q = ''"
+												class="w-full flex items-center justify-between gap-1.5 rounded-md border border-slate-700 bg-slate-950/80 px-2 py-1.5 text-xs text-white hover:border-fuchsia-400/60 transition cursor-pointer"
+											>
+												<div class="flex items-center gap-1.5 min-w-0">
+													<img :src="'https://images.evetech.net/types/' + p.typeId + '/icon?size=32'" class="h-4 w-4 shrink-0 rounded object-contain" onerror="this.style.display='none'"/>
+													<span class="truncate font-semibold" x-text="getPIItem(p.typeId).name"></span>
+													<span class="rounded border px-1 py-0.5 font-mono text-[9px] font-bold shrink-0" :class="piTierColor(getPIItem(p.typeId).tier)" x-text="getPIItem(p.typeId).tier"></span>
+												</div>
+												<span class="text-slate-400 text-[10px]">▾</span>
+											</button>
+											<div
+												x-show="p.open"
+												x-cloak
+												class="absolute left-0 right-0 z-40 mt-1 rounded-xl border border-violet-400/35 bg-slate-950/95 shadow-2xl backdrop-blur-md overflow-hidden"
+											>
+												<div class="p-1.5 border-b border-slate-800">
+													<input
+														type="text"
+														x-model="p.q"
+														placeholder="Search PI item (e.g. Coolant, Robotics)..."
+														class="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white placeholder-slate-500 focus:border-fuchsia-400 focus:outline-none"
+													/>
+												</div>
+												<div class="max-h-52 overflow-y-auto divide-y divide-slate-800/60">
+													<template x-for="opt in filterPIItems(p.q)" :key="'sp-' + p.uid + '-' + opt.id">
+														<button
+															type="button"
+															@click="p.typeId = String(opt.id); p.open = false; p.q = ''"
+															class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-violet-500/20 cursor-pointer transition"
+														>
+															<div class="flex items-center gap-2 min-w-0">
+																<img :src="'https://images.evetech.net/types/' + opt.id + '/icon?size=32'" class="h-4 w-4 shrink-0 rounded object-contain" onerror="this.style.display='none'"/>
+																<span class="truncate text-slate-100" x-text="opt.name"></span>
+															</div>
+															<span class="rounded border px-1 py-0.5 font-mono text-[9px] font-bold shrink-0" :class="piTierColor(opt.tier)" x-text="opt.tier"></span>
+														</button>
+													</template>
+												</div>
+											</div>
+										</div>
+										<!-- Factories / Efficiency / Reset Days / Remove -->
+										<div class="lg:col-span-3 grid grid-cols-[1fr_1fr_1fr_auto] gap-1.5 items-end">
+											<div>
+												<label class="block text-[9px] font-mono uppercase text-slate-400 mb-0.5">Factories</label>
+												<input type="number" name="factories" x-model.number="p.factories" min="1" max="24" class="w-full rounded-md border border-slate-700 bg-slate-950/80 px-2 py-1.5 font-mono text-xs text-white"/>
+											</div>
+											<div>
+												<label class="block text-[9px] font-mono uppercase text-slate-400 mb-0.5">Uptime %</label>
+												<input type="number" name="efficiency_pct" x-model.number="p.efficiency" min="10" max="100" step="5" class="w-full rounded-md border border-slate-700 bg-slate-950/80 px-2 py-1.5 font-mono text-xs text-white"/>
+											</div>
+											<div>
+												<label class="block text-[9px] font-mono uppercase text-slate-400 mb-0.5">Reset (d)</label>
+												<input type="number" name="reset_days" x-model.number="p.resetDays" min="1" max="14" class="w-full rounded-md border border-slate-700 bg-slate-950/80 px-2 py-1.5 font-mono text-xs text-white"/>
+											</div>
+											<button
+												type="button"
+												@click="removeSimPlanet(p.uid)"
+												:disabled="simPlanets.length <= 1"
+												title="Remove planet"
+												class="rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 disabled:opacity-30 cursor-pointer"
+											>
+												✕
+											</button>
+										</div>
+									</div>
+								</template>
+							</div>
+						</div>
+
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<p class="text-[11px] text-slate-400">
+								Tip: <span class="text-emerald-300">Extract</span> = 0 input cost (POCO export tax only). <span class="text-sky-300">Factory</span> = imports direct inputs from the selected Trade Hub (includes 50% POCO import tax).
+							</p>
+							<button
+								type="submit"
+								class="inline-flex items-center gap-2 rounded-lg bg-fuchsia-400 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-fuchsia-300 transition cursor-pointer shadow-lg shadow-fuchsia-500/15"
+							>
+								<span id="pi-sim-spinner" class="htmx-indicator h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-950 border-t-transparent"></span>
+								<span>Run PI Empire Simulation</span>
+							</button>
+						</div>
+					</form>
+				</div>
+
+				<div id="pi-sim-results">
+					<div class="tactical-panel rounded-xl p-8 text-center text-xs text-slate-300/80">
+						Configure your planets above (or pick a quick Preset) and click <strong>Run PI Empire Simulation</strong> to see live multi-planet ISK profit, Launchpad fill schedule, Epithal hauling trips, and setup payback time.
 					</div>
 				</div>
 			</div>
@@ -1685,6 +1971,191 @@ templ PISalesCalcPartial(res *domain.PISalesCalcResult, unmatched []string, errM
 					</table>
 				</div>
 			</div>
+		</div>
+	}
+}
+
+templ PISimPartial(res *domain.PIEmpireSimResult, errMsg string) {
+	if errMsg != "" {
+		<div class="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-200">{ errMsg }</div>
+	} else if res == nil || res.TotalPlanets == 0 {
+		<div class="tactical-panel rounded-xl p-6 text-center text-xs text-slate-300">No planets simulated.</div>
+	} else {
+		<div class="space-y-4">
+			<!-- Top 5 KPI Summary Cards -->
+			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+				<div class="tactical-panel rounded-xl p-4">
+					<div class="text-[10px] font-mono uppercase text-fuchsia-300">Net Profit ({ fmt.Sprintf("%d Days", res.Options.DurationDays) })</div>
+					<div class={ "mt-1 font-mono text-xl font-bold " + profitColor(res.HorizonNetProfit) }>{ FormatISK(res.HorizonNetProfit) }</div>
+					<div class="mt-1 text-[10.5px] font-mono text-slate-300">
+						Daily: <strong class="text-white">{ FormatISK(res.DailyNetProfit) }</strong> • 30d: <strong class="text-emerald-300">{ FormatISK(res.MonthlyNetProfit) }</strong>
+					</div>
+				</div>
+
+				<div class="tactical-panel rounded-xl p-4">
+					<div class="text-[10px] font-mono uppercase text-slate-400">Gross Revenue &amp; Margin</div>
+					<div class="mt-1 font-mono text-xl font-bold text-white">{ FormatISK(res.HorizonGrossRevenue) }</div>
+					<div class="mt-1 text-[10.5px] font-mono text-slate-300">
+						Margin: <strong class={ profitColor(res.OverallMarginPct) }>{ FormatPercent(res.OverallMarginPct) }</strong> • Hub: <span class="text-sky-300">{ res.Options.Hub.Name }</span>
+					</div>
+				</div>
+
+				<div class="tactical-panel rounded-xl p-4">
+					<div class="text-[10px] font-mono uppercase text-rose-300/90">Total Costs &amp; Taxes</div>
+					<div class="mt-1 font-mono text-xl font-bold text-rose-300">-{ FormatISK(res.HorizonInputCost + res.HorizonPOCOTax + res.HorizonMarketFees) }</div>
+					<div class="mt-1 text-[10px] font-mono text-slate-400">
+						Input { FormatISK(res.HorizonInputCost) } • POCO { FormatISK(res.HorizonPOCOTax) } • Mkt { FormatISK(res.HorizonMarketFees) }
+					</div>
+				</div>
+
+				<div class="tactical-panel rounded-xl p-4">
+					<div class="text-[10px] font-mono uppercase text-amber-300">Hauling &amp; Launchpad</div>
+					<div class="mt-1 font-mono text-xl font-bold text-amber-200">{ fmt.Sprintf("%d× Epithal Trips", res.EpithalTripsTotal) }</div>
+					<div class="mt-1 text-[10.5px] font-mono text-slate-300">
+						{ fmt.Sprintf("%.0f m³ total • %.1f trips/wk", res.TotalVolumeM3, res.EpithalTripsPerWeek) }
+					</div>
+				</div>
+
+				<div class="tactical-panel rounded-xl p-4">
+					<div class="text-[10px] font-mono uppercase text-emerald-300">Active Time &amp; Payback</div>
+					<div class="mt-1 font-mono text-xl font-bold text-emerald-300">{ FormatISK(res.EffectiveActiveISKPerHour) }/hr</div>
+					<div class="mt-1 text-[10.5px] font-mono text-slate-300">
+						~{ fmt.Sprintf("%.0f min/wk", res.EstWeeklyActiveMinutes) } • Payback: <strong class="text-amber-200">{ fmt.Sprintf("%.1f d", res.PaybackDays) }</strong>
+					</div>
+				</div>
+			</div>
+
+			<!-- Time, Schedule & Capacity Advisor Strip -->
+			<div class="tactical-panel rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+				<div class="flex flex-wrap items-center gap-3">
+					<span class="rounded-md border border-violet-400/40 bg-violet-500/15 px-2.5 py-1 font-mono text-[11px] text-violet-200">
+						{ res.SkillRequirementNote }
+					</span>
+					if res.ShortestLaunchpadFillDays > 0 {
+						<span class="text-slate-200">
+							Launchpad Overflow Limit: <strong class="font-mono text-amber-300">every { fmt.Sprintf("%.1f days", res.ShortestLaunchpadFillDays) }</strong>
+							<span class="text-slate-400"> ({ res.BottleneckPlanetLabel } fills 10,000 m³ first)</span>
+						</span>
+					}
+				</div>
+				<div class="font-mono text-[11px] text-slate-400">
+					Estimated Colony Setup Cost: <strong class="text-slate-200">{ FormatISK(res.EstSetupCostISK) }</strong> ({ fmt.Sprintf("%d planets × 12M ISK", res.TotalPlanets) })
+				</div>
+			</div>
+
+			<!-- Per-Planet Production & Profit Breakdown Table -->
+			<div class="tactical-panel rounded-xl overflow-hidden">
+				<div class="px-4 py-2.5 border-b border-violet-400/20 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
+					<span>Per-Planet Breakdown ({ fmt.Sprintf("%d planets • %d-day projection", res.TotalPlanets, res.Options.DurationDays) })</span>
+					<span>Weekly Net: <strong class="text-emerald-300">{ FormatISK(res.WeeklyNetProfit) }</strong> • Monthly (30d) Net: <strong class="text-fuchsia-300">{ FormatISK(res.MonthlyNetProfit) }</strong></span>
+				</div>
+				<div class="overflow-x-auto">
+					<table class="w-full text-left text-xs">
+						<thead class="bg-slate-950/50 font-mono uppercase text-[10px] text-slate-400 border-b border-violet-400/15">
+							<tr>
+								<th class="px-4 py-3">Planet &amp; Mode</th>
+								<th class="px-3 py-3">Product</th>
+								<th class="px-3 py-3 text-right">Setup</th>
+								<th class="px-3 py-3 text-right">Output / Day</th>
+								<th class="px-3 py-3 text-right">Total ({ fmt.Sprintf("%dd", res.Options.DurationDays) })</th>
+								<th class="px-3 py-3 text-right">Launchpad Fill</th>
+								<th class="px-3 py-3 text-right">Net / Day</th>
+								<th class="px-4 py-3 text-right">Net ({ fmt.Sprintf("%dd", res.Options.DurationDays) })</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-violet-400/15 font-mono">
+							for _, p := range res.Planets {
+								<tr class="hover:bg-white/5 align-top">
+									<td class="px-4 py-2.5 font-sans">
+										<div class="flex flex-wrap items-center gap-1.5">
+											<span class="font-semibold text-white">{ p.Label }</span>
+											<span class={ "rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold " + planetBadgeClass(p.PlanetType) }>{ p.PlanetType }</span>
+											if p.Mode == "factory" {
+												<span class="rounded border border-sky-400/45 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-sky-200">FACTORY</span>
+											} else {
+												<span class="rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">EXTRACT</span>
+											}
+										</div>
+										if p.PlanetWarning != "" {
+											<div class="mt-1 rounded border border-amber-400/40 bg-amber-500/10 px-2 py-0.5 text-[10.5px] text-amber-200">
+												⚠ { p.PlanetWarning }
+											</div>
+										}
+									</td>
+									<td class="px-3 py-2.5 font-sans">
+										<div class="flex items-center gap-2">
+											<img src={ EVEItemIconURL(p.ProductTypeID, 32) } alt={ p.ProductName } loading="lazy" class="h-6 w-6 shrink-0 rounded border border-violet-400/25 bg-slate-950/80 object-contain" onerror="this.style.display='none'"/>
+											<span class="font-semibold text-white">{ p.ProductName }</span>
+											<span class={ "rounded border px-1 py-0.5 font-mono text-[9px] font-bold " + piTierBadgeClass(p.Tier) }>{ string(p.Tier) }</span>
+										</div>
+										<div class="text-[10px] font-mono text-slate-400 mt-0.5">{ FormatISK(p.UnitSellPrice) }/unit • { fmt.Sprintf("%dm cycle", p.CycleMinutes) }</div>
+									</td>
+									<td class="px-3 py-2.5 text-right text-slate-300">
+										<div>{ fmt.Sprintf("%d× Fac", p.Factories) }</div>
+										<div class="text-[10px] text-slate-400">{ fmt.Sprintf("%.0f%% • %dd reset", p.EfficiencyPct, p.ResetDays) }</div>
+									</td>
+									<td class="px-3 py-2.5 text-right text-slate-200">
+										<div>{ fmt.Sprintf("%.0f units", p.UnitsPerDay) }</div>
+										<div class="text-[10px] text-slate-400">{ fmt.Sprintf("%.0f m³/d", p.VolumePerDayM3) }</div>
+									</td>
+									<td class="px-3 py-2.5 text-right text-white">
+										<div>{ fmt.Sprintf("%d units", p.TotalUnits) }</div>
+										<div class="text-[10px] text-slate-400">{ fmt.Sprintf("%.0f m³", p.TotalVolumeM3) }</div>
+									</td>
+									<td class="px-3 py-2.5 text-right">
+										if p.LaunchpadFillDays > 0 && p.LaunchpadFillDays < float64(p.ResetDays) {
+											<span class="font-bold text-amber-300">{ fmt.Sprintf("%.1f d", p.LaunchpadFillDays) }</span>
+											<div class="text-[9.5px] text-amber-400">Haul &lt; reset!</div>
+										} else {
+											<span class="text-slate-200">{ fmt.Sprintf("%.1f d", p.LaunchpadFillDays) }</span>
+											<div class="text-[9.5px] text-slate-500">10,000 m³</div>
+										}
+									</td>
+									<td class={ "px-3 py-2.5 text-right font-semibold " + profitColor(p.DailyNetProfit) }>{ FormatISK(p.DailyNetProfit) }</td>
+									<td class="px-4 py-2.5 text-right">
+										<div class={ "font-bold " + profitColor(p.HorizonNetProfit) }>{ FormatISK(p.HorizonNetProfit) }</div>
+										<div class="text-[10px] text-slate-400">{ FormatPercent(p.MarginPct) } margin</div>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			</div>
+
+			<!-- Factory Planet Shopping List / Multibuy (if any Factory planets exist) -->
+			if len(res.InputRequirements) > 0 {
+				<div class="tactical-panel rounded-xl p-4 space-y-3" x-data="{ copied: false }">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<h3 class="text-xs font-bold uppercase tracking-wider text-sky-300">Factory Planet Input Shopping List ({ fmt.Sprintf("%d Days", res.Options.DurationDays) })</h3>
+							<p class="text-[11px] text-slate-400">Total P1–P3 materials to buy at { res.Options.Hub.Name } and import to your Factory Planets.</p>
+						</div>
+						<button
+							type="button"
+							@click={ fmt.Sprintf("navigator.clipboard.writeText(%q); copied = true; setTimeout(() => copied = false, 2000)", res.MultibuyText) }
+							class="rounded-lg border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer transition"
+						>
+							<span x-text="copied ? 'Copied Multibuy ✓' : 'Copy EVE Multibuy'"></span>
+						</button>
+					</div>
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+						for _, req := range res.InputRequirements {
+							<div class="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs font-mono">
+								<div class="flex items-center gap-2 min-w-0 font-sans">
+									<img src={ EVEItemIconURL(req.TypeID, 32) } alt={ req.Name } class="h-5 w-5 shrink-0 rounded object-contain" onerror="this.style.display='none'"/>
+									<span class="truncate text-white font-semibold">{ req.Name }</span>
+									<span class={ "rounded border px-1 py-0.5 font-mono text-[9px] font-bold " + piTierBadgeClass(req.Tier) }>{ string(req.Tier) }</span>
+								</div>
+								<div class="text-right shrink-0">
+									<div class="text-amber-200 font-bold">{ fmt.Sprintf("%d units", req.TotalQty) }</div>
+									<div class="text-[10px] text-slate-400">{ FormatISK(req.TotalCostISK) } • { fmt.Sprintf("%.0f m³", req.VolumeM3) }</div>
+								</div>
+							</div>
+						}
+					</div>
+				</div>
+			}
 		</div>
 	}
 }

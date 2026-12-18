@@ -285,3 +285,60 @@ func (h *Handlers) HandlePIColonyDelete(w http.ResponseWriter, r *http.Request) 
 	}
 	http.Redirect(w, r, "/pi", http.StatusFound)
 }
+
+// HandlePISimulate runs the multi-planet PI Empire Production & Income Simulator and returns the HTMX results partial.
+func (h *Handlers) HandlePISimulate(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form data", http.StatusBadRequest)
+		return
+	}
+
+	hubKey := strings.TrimSpace(r.FormValue("hub"))
+	durationDays := parseIntDefault(r.FormValue("duration_days"), 30)
+	pocoTax := parseFloatDefault(r.FormValue("poco_tax"), 5.0)
+	sellMode := strings.TrimSpace(r.FormValue("sell_mode"))
+	epithalCap := parseFloatDefault(r.FormValue("epithal_capacity"), 63000.0)
+
+	labels := r.Form["planet_label"]
+	types := r.Form["planet_type"]
+	modes := r.Form["planet_mode"]
+	prodIDs := r.Form["product_type_id"]
+	factoriesList := r.Form["factories"]
+	effList := r.Form["efficiency_pct"]
+	resetList := r.Form["reset_days"]
+
+	planets := make([]domain.PIPlanetSimInput, 0, len(prodIDs))
+	for i := 0; i < len(prodIDs); i++ {
+		tid, err := strconv.ParseInt(strings.TrimSpace(prodIDs[i]), 10, 32)
+		if err != nil || tid <= 0 {
+			continue
+		}
+		getStr := func(arr []string, idx int, def string) string {
+			if idx < len(arr) && strings.TrimSpace(arr[idx]) != "" {
+				return strings.TrimSpace(arr[idx])
+			}
+			return def
+		}
+		planets = append(planets, domain.PIPlanetSimInput{
+			Label:         getStr(labels, i, "Planet "+strconv.Itoa(i+1)),
+			PlanetType:    getStr(types, i, "Barren"),
+			Mode:          getStr(modes, i, "extract"),
+			ProductTypeID: int32(tid),
+			Factories:     parseIntDefault(getStr(factoriesList, i, "2"), 2),
+			EfficiencyPct: parseFloatDefault(getStr(effList, i, "85"), 85.0),
+			ResetDays:     parseIntDefault(getStr(resetList, i, "3"), 3),
+		})
+	}
+
+	res, err := h.svc.SimulatePIEmpire(r.Context(), planets, hubKey, durationDays, pocoTax, sellMode, epithalCap)
+	errMsg := ""
+	if err != nil {
+		errMsg = err.Error()
+	}
+
+	if h.renderer == nil {
+		h.writeJSON(w, http.StatusOK, map[string]any{"result": res, "error": errMsg})
+		return
+	}
+	_ = h.renderer.RenderPISimPartial(w, r, res, errMsg)
+}

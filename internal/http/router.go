@@ -189,6 +189,7 @@ func NewRouterWithAuth(svc *service.CopilotService, authSvc *service.AuthService
 			r.Get("/tree", h.HandlePITree)
 			r.Post("/scan", h.HandlePIScan)
 			r.Post("/sales-calc", h.HandlePISalesCalc)
+			r.Post("/simulate", h.HandlePISimulate)
 			r.Post("/sync", h.HandlePISync)
 			r.Get("/colonies/{planet_id}/layout", h.HandlePIPlanetLayout)
 			r.With(adminOnly).Post("/colonies", h.HandlePIColonySave)

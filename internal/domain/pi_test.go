@@ -108,3 +108,59 @@ func TestPISalesCalculator_MultiItemAndPaste(t *testing.T) {
 		t.Fatalf("expected instant sell gross 36,500,000 ISK, got %.2f", inst.TotalGrossRevenue)
 	}
 }
+
+func TestSimulatePIEmpire(t *testing.T) {
+	// Coolant (9832, P2: 5 units/hr), Mechanical Parts (3689, P2: 5 units/hr), Robotics (9848, P3: 3 units/hr)
+	// Robotics inputs: Consumer Electronics (9836) + Mechanical Parts (3689)
+	planets := []domain.PIPlanetSimInput{
+		{Label: "Storm Coolant", PlanetType: "Storm", Mode: "extract", ProductTypeID: 9832, Factories: 2, EfficiencyPct: 100, ResetDays: 3},
+		{Label: "Barren Mech", PlanetType: "Barren", Mode: "extract", ProductTypeID: 3689, Factories: 2, EfficiencyPct: 100, ResetDays: 3},
+		{Label: "Robotics Factory", PlanetType: "Barren", Mode: "factory", ProductTypeID: 9848, Factories: 4, EfficiencyPct: 100, ResetDays: 2},
+	}
+
+	prices := map[int32]domain.JitaPrice{
+		9832: {TypeID: 9832, LowestSell: 10_000, HighestBuy: 9_000},
+		3689: {TypeID: 3689, LowestSell: 12_000, HighestBuy: 11_000},
+		9836: {TypeID: 9836, LowestSell: 11_000, HighestBuy: 10_000},
+		9848: {TypeID: 9848, LowestSell: 120_000, HighestBuy: 110_000},
+	}
+
+	res := domain.SimulatePIEmpire(planets, prices, domain.PIEmpireSimOptions{
+		Hub:               domain.LookupTradeHub("jita"),
+		DurationDays:      30,
+		POCOTaxPercent:    5.0,
+		SellMode:          "sell_order",
+		BrokerFeePercent:  3.0,
+		SalesTaxPercent:   3.6,
+		EpithalCapacityM3: 63000,
+	})
+
+	if res.TotalPlanets != 3 || res.CharactersNeeded != 1 {
+		t.Fatalf("expected 3 planets / 1 char, got %d / %d", res.TotalPlanets, res.CharactersNeeded)
+	}
+	// Storm Coolant: 2 factories * 24h * 5 units = 240 units/day -> 7200 units in 30 days
+	if res.Planets[0].TotalUnits != 7200 {
+		t.Fatalf("expected 7200 Coolant units in 30d, got %d", res.Planets[0].TotalUnits)
+	}
+	// Robotics Factory: 4 factories * 24h * 3 units = 288 units/day -> 8640 units in 30 days
+	if res.Planets[2].TotalUnits != 8640 {
+		t.Fatalf("expected 8640 Robotics units in 30d, got %d", res.Planets[2].TotalUnits)
+	}
+	if res.HorizonNetProfit <= 0 || res.MonthlyNetProfit <= 0 || res.EffectiveActiveISKPerHour <= 0 {
+		t.Fatalf("expected positive profit & active ISK/hr, got %+v", res)
+	}
+	if res.ShortestLaunchpadFillDays <= 0 || res.EpithalTripsTotal < 1 {
+		t.Fatalf("expected launchpad fill days and epithal trips, got fill=%.1f trips=%d", res.ShortestLaunchpadFillDays, res.EpithalTripsTotal)
+	}
+	if len(res.InputRequirements) == 0 || res.MultibuyText == "" {
+		t.Fatalf("expected factory planet input shopping list and multibuy text")
+	}
+
+	// Compatibility check: Coolant on Lava planet (lacks Aqueous Liquids) must emit warning
+	warnRes := domain.SimulatePIEmpire([]domain.PIPlanetSimInput{
+		{Label: "Lava Test", PlanetType: "Lava", Mode: "extract", ProductTypeID: 9832, Factories: 2, EfficiencyPct: 85, ResetDays: 3},
+	}, prices, domain.PIEmpireSimOptions{DurationDays: 7})
+	if warnRes.Planets[0].PlanetWarning == "" {
+		t.Fatalf("expected P0 compatibility warning for Coolant on Lava planet")
+	}
+}
